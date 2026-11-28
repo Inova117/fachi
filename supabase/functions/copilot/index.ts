@@ -22,14 +22,16 @@
 // Secret:  supabase secrets set OPENROUTER_API_KEY=sk-or-v1-xxxxx
 // ============================================================================
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { WorkspaceError, resolveCaller, resolveKey, serviceClient } from '../_shared/workspace.ts';
 import { PLAYBOOK } from './playbook.ts';
 import { APERTURA_A_LLM_SPEC, APERTURA_B_LLM_SPEC } from './aperturaSpec.ts';
 
-const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
-const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
-const OPENROUTER_API_KEY = Deno.env.get('OPENROUTER_API_KEY') ?? '';
+// Multi-workspace (F1): la key LLM es la del workspace (Vault, kind 'llm');
+// la del entorno solo la usa el workspace de plataforma. Por request.
+const llmStore = new AsyncLocalStorage<{ key: string; provider: string }>();
+const orKey = (): string => llmStore.getStore()?.key ?? '';
+const provider = (): string => llmStore.getStore()?.provider ?? 'openrouter';
 
 const OPENROUTER_BASE_URL = (Deno.env.get('OPENROUTER_BASE_URL') ?? 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
 
@@ -140,8 +142,8 @@ const RETRYABLE = new Set([429, 500, 502, 503, 529]);
 
 // OpenRouter: Autorización con la key del usuario (formato OpenAI).
 async function openrouterFetch(req: OpenAIRequest): Promise<Response> {
-  if (!OPENROUTER_API_KEY) {
-    return new Response(JSON.stringify({ error: 'OPENROUTER_API_KEY no configurada (supabase secrets set OPENROUTER_API_KEY=sk-or-v1-...)' }), {
+  if (!orKey()) {
+    return new Response(JSON.stringify({ error: 'Configura tu key de IA en Ajustes para usar el copiloto.' }), {
       status: 500,
       headers: { 'Content-Type': 'application/json', ...CORS },
     });
@@ -150,7 +152,7 @@ async function openrouterFetch(req: OpenAIRequest): Promise<Response> {
     fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
       method: 'POST',
       headers: {
-        Authorization: `Bearer ${OPENROUTER_API_KEY}`,
+        Authorization: `Bearer ${orKey()}`,
         'Content-Type': 'application/json',
       },
       // Timeout duro: si OpenRouter cuelga, que el error sea visible (502) en
@@ -220,7 +222,7 @@ async function kimiFetch(req: OpenAIRequest): Promise<Response> {
 
 /** Selecciona el fetch/llamada correcta según COPILOT_PROVIDER. */
 function llmFetch(req: OpenAIRequest): Promise<Response> {
-  return PROVIDER === 'kimi' ? kimiFetch(req) : openrouterFetch(req);
+  return provider() === 'kimi' ? kimiFetch(req) : openrouterFetch(req);
 }
 
 /** Convierte el SSE OpenAI-compatible en un stream de texto plano. */
@@ -318,29 +320,27 @@ async function handle(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
 
-  // Auth: usuario del CRM activo (mismo patrón que find-leads).
-  const asCaller = createClient(SUPABASE_URL, ANON_KEY, {
-    global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } },
-  });
-  const { data: auth } = await asCaller.auth.getUser();
-  if (!auth?.user) return json({ error: 'No autenticado — vuelve a iniciar sesión' }, 401);
-
-  const admin = createClient(SUPABASE_URL, SERVICE_ROLE);
-  const { data: caller, error: dbErr } = await admin
-    .from('profiles')
-    .select('id, active')
-    .eq('id', auth.user.id)
-    .maybeSingle();
-  // Un blip de la DB no es lo mismo que una cuenta inactiva: 503 ≠ 403.
-  if (dbErr) return json({ error: 'No se pudo verificar la cuenta — reintenta' }, 503);
-  if (!caller || caller.active === false) return json({ error: 'Cuenta inactiva' }, 403);
-
-  if (PROVIDER === 'kimi') {
-    if (!KIMI_API_KEY) return json({ error: 'KIMI_API_KEY no configurada (COPILOT_PROVIDER=kimi requiere supabase secrets set KIMI_API_KEY=...)' }, 500);
-  } else if (!OPENROUTER_API_KEY) {
-    return json({ error: 'OPENROUTER_API_KEY no configurada (supabase secrets set OPENROUTER_API_KEY=sk-or-v1-...)' }, 500);
+  // Auth + workspace: usuario activo con espacio de trabajo.
+  const admin = serviceClient();
+  let ctx: Awaited<ReturnType<typeof resolveCaller>>;
+  try {
+    ctx = await resolveCaller(req, admin);
+  } catch (e) {
+    if (e instanceof WorkspaceError) return json({ error: e.message, code: e.code }, e.status);
+    return json({ error: 'No se pudo verificar la cuenta — reintenta' }, 503);
   }
 
+  // Kimi (A/B) es solo de plataforma; los clientes usan su key OpenAI-compatible.
+  if (ctx.isPlatformWorkspace && PROVIDER === 'kimi') {
+    if (!KIMI_API_KEY) return json({ error: 'KIMI_API_KEY no configurada (COPILOT_PROVIDER=kimi requiere supabase secrets set KIMI_API_KEY=...)' }, 500);
+    return llmStore.run({ key: '', provider: 'kimi' }, () => handleAuthed(req));
+  }
+  const llm = await resolveKey(admin, ctx, 'llm', 'OPENROUTER_API_KEY').catch(() => ({ key: null }));
+  if (!llm.key) return json({ error: 'Configura tu key de IA en Ajustes para usar el copiloto.', code: 'missing_key' }, 412);
+  return llmStore.run({ key: llm.key, provider: 'openrouter' }, () => handleAuthed(req));
+}
+
+async function handleAuthed(req: Request): Promise<Response> {
   const body = (await req.json().catch(() => ({}))) as CopilotBody;
   // Coerción defensiva: un body con {"lead": 123} no debe tumbar la función
   // (los números no tienen .slice y el TypeError saldría como 500 sin CORS).
@@ -373,7 +373,7 @@ async function handle(req: Request): Promise<Response> {
   // la PRIMERA sugerencia en vivo no pague el cache-write. OpenRouter cachea
   // el prefijo del system prompt automáticamente por modelo.
   if (mode === 'warm') {
-    if (PROVIDER === 'kimi') return json({ ok: true }); // Moonshot cachea automático
+    if (provider() === 'kimi') return json({ ok: true }); // Moonshot cachea automático
     const res = await openrouterFetch({
       model: MODEL_SUGGEST,
       max_tokens: 1,
@@ -515,7 +515,7 @@ async function handle(req: Request): Promise<Response> {
     try {
       whisperRes = await fetch(`${OPENROUTER_BASE_URL}/audio/transcriptions`, {
         method: 'POST',
-        headers: { Authorization: `Bearer ${OPENROUTER_API_KEY}` },
+        headers: { Authorization: `Bearer ${orKey()}` },
         // Una llamada de 5-10 min tarda en transcribirse; tope duro para que
         // el error sea visible en vez de un 500 pelado del gateway.
         signal: AbortSignal.timeout(120000),

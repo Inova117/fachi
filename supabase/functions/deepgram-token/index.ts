@@ -18,12 +18,8 @@
 // Secret:  supabase secrets set DEEPGRAM_API_KEY=<master key de Deepgram>
 // ============================================================================
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { WorkspaceError, resolveCaller, resolveKey, serviceClient } from '../_shared/workspace.ts';
 
-const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
-const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
-const DEEPGRAM_API_KEY = Deno.env.get('DEEPGRAM_API_KEY') ?? '';
 // Vida del token temporal en segundos (10-3600). 60s basta: solo debe estar
 // vivo durante el handshake del WebSocket; luego la conexión se mantiene sola.
 // Un secret malformado ("60s" → NaN) cae a 60 en vez de mandar null a Deepgram.
@@ -50,22 +46,17 @@ async function handle(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
 
-  // Auth: usuario del CRM activo (mismo patrón que copilot / find-leads).
-  const asCaller = createClient(SUPABASE_URL, ANON_KEY, {
-    global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } },
-  });
-  const { data: auth } = await asCaller.auth.getUser();
-  if (!auth?.user) return json({ error: 'No autenticado — vuelve a iniciar sesión' }, 401);
-
-  const admin = createClient(SUPABASE_URL, SERVICE_ROLE);
-  const { data: caller, error: dbErr } = await admin
-    .from('profiles')
-    .select('id, active')
-    .eq('id', auth.user.id)
-    .maybeSingle();
-  // Un blip de la DB no es lo mismo que una cuenta inactiva: 503 ≠ 403.
-  if (dbErr) return json({ error: 'No se pudo verificar la cuenta — reintenta' }, 503);
-  if (!caller || caller.active === false) return json({ error: 'Cuenta inactiva' }, 403);
+  // Auth + workspace. La key de Deepgram es la del workspace (Vault, kind
+  // 'deepgram'); la del entorno solo para el workspace de plataforma.
+  const admin = serviceClient();
+  let ctx: Awaited<ReturnType<typeof resolveCaller>>;
+  try {
+    ctx = await resolveCaller(req, admin);
+  } catch (e) {
+    if (e instanceof WorkspaceError) return json({ error: e.message, code: e.code }, e.status);
+    return json({ error: 'No se pudo verificar la cuenta — reintenta' }, 503);
+  }
+  const DEEPGRAM_API_KEY = (await resolveKey(admin, ctx, 'deepgram', 'DEEPGRAM_API_KEY').catch(() => ({ key: null }))).key ?? '';
 
   // Sin master key configurada → el front usa Web Speech (fallback).
   if (!DEEPGRAM_API_KEY) return json({ available: false });
