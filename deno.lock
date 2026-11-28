@@ -39,7 +39,8 @@
         "npm:tailwindcss@^3.4.17",
         "npm:tsx@^4.23.1",
         "npm:typescript@~6.0.2",
-        "npm:vite@^8.1.1"
+        "npm:vite@^8.1.1",
+        "npm:vitest@^4.1.10"
       ]
     }
   }
