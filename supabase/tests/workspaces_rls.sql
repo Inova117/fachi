@@ -293,5 +293,38 @@ do $$ begin
   raise notice 'PASS sincronización de roles';
 end $$;
 
+-- Límites de búsqueda (F1.1)
+set local role service_role;
+set local request.jwt.claims = '{"role":"service_role"}';
+do $$
+declare l record;
+begin
+  select * into l from public.monid_limits('b0000000-0000-4000-8000-00000000000b');
+  if l.leads_per_day <> 100 or l.searches_per_hour <> 10 then raise exception 'FAIL: defaults de cliente 100/10'; end if;
+  insert into public.monid_searches (workspace_id, action, leads) values
+    ('b0000000-0000-4000-8000-00000000000b', 'search', 60),
+    ('b0000000-0000-4000-8000-00000000000b', 'orchestrate', 8);
+  select * into l from public.monid_limits('b0000000-0000-4000-8000-00000000000b');
+  if l.leads_today <> 68 or l.searches_last_hour <> 2 then
+    raise exception 'FAIL: conteo % leads / % búsquedas', l.leads_today, l.searches_last_hour; end if;
+  select * into l from public.monid_limits('00000000-0000-4000-8000-000000000001');
+  if l.leads_per_day is not null or l.searches_per_hour is not null then raise exception 'FAIL: plataforma sin límites'; end if;
+  raise notice 'PASS límites de búsqueda';
+end $$;
+reset role;
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"b0000000-0000-4000-8000-000000000001","role":"authenticated"}';
+do $$ begin
+  begin
+    update public.workspaces set leads_per_day = 100000 where id = 'b0000000-0000-4000-8000-00000000000b';
+    raise exception 'FAIL: B se subió su límite diario';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.monid_limits('b0000000-0000-4000-8000-00000000000b');
+    raise exception 'FAIL: authenticated llamó monid_limits';
+  exception when insufficient_privilege then null; end;
+  raise notice 'PASS límites no editables por el cliente';
+end $$;
+
 rollback;
 \echo 'RLS: TODOS LOS TESTS PASARON'
