@@ -1,0 +1,55 @@
+# ADR 0001 — Multi-workspace (multi-tenant) en un solo Supabase
+
+- Estado: aceptado (F1)
+- Fecha: 2026-11-27
+
+## Contexto
+ZerioCRM era single-tenant: RLS admin/empleado global y secrets globales. Para
+venderlo como producto hospedado por ZerionStudio (decisión fija 1) cada cliente
+debe quedar aislado y traer sus keys (decisión 4), con Monid pagado por nosotros
+con tope (decisión 3).
+
+## Decisión
+1. **Tablas**: `workspaces`, `workspace_members` (owner|admin|member),
+   `platform_admins`. v1: **un usuario = un workspace** (índice único en
+   `workspace_members.user_id`); quitar ese índice habilita multi-workspace.
+2. **`workspace_id NOT NULL`** en las tablas de negocio (leads, comments,
+   contacts, tasks, lead_searches, lead_discoveries, copilot_calls,
+   copilot_memory, daily_activity, prospecting_campaigns, prospecting_decisions).
+   Un trigger `set_workspace_id` lo rellena al insertar: sesión → su workspace;
+   service_role → workspace del usuario referido por la fila. Así no cambian los
+   inserts del front ni de las edge functions.
+3. **RLS**: toda política exige `is_member(workspace_id)`; `is_admin()` pasa a
+   ser "admin del workspace actual". Los perfiles solo son visibles dentro del
+   workspace (antes cualquier autenticado veía todos).
+4. **Alta de usuarios**: el workspace llega en `raw_app_meta_data.workspace_id`
+   (solo service_role lo escribe; el usuario no puede falsearlo). Sin workspace
+   → sin acceso.
+5. **`profiles.role` se mantiene** (lo leen las edge functions) y se sincroniza
+   hacia `workspace_members.role`; el owner no puede degradarse.
+6. **Keys** en Supabase Vault (`supabase_vault` 0.3.1, presente en prod):
+   `workspace_secrets` guarda solo `secret_id` + pista; `ws_secret_set/get/delete`
+   solo con grant a service_role. El navegador no puede leer `secret_id` ni valores.
+7. **Monid**: `monid_usage` registra el costo real de cada run (campo `cost` de
+   `GET /v1/runs/:id`); `monid_budget(ws)` = tope del workspace vs gastado en el
+   mes calendario UTC. La edge function valida antes de cada run (puede pasarse
+   como mucho por el costo de un run, porque el costo se conoce al terminar).
+   `monid_cap_usd NULL` = sin tope (plataforma, o workspace con key propia).
+8. **Edge functions** usan `_shared/workspace.ts` (resolveCaller, resolveKey,
+   requirePlatformWorkspace). Un cliente nunca cae en nuestras keys de entorno,
+   salvo Monid (decisión 3). Módulos con keys nuestras (find-leads,
+   enrich-linkedin, meta-capi: Apify/Meta) quedan solo para el workspace de
+   plataforma.
+9. **Datos existentes** → workspace `ZerionStudio` (`is_platform = true`, id fijo
+   `00000000-0000-4000-8000-000000000001`). El dueño (antes detectado por el
+   marcador "117mgd" en el front) pasa a `owner` + `platform_admins` en la
+   migración; el front ya no usa ese marcador.
+10. **Fuera de alcance**: roadmap_* y prospectos (módulos internos con RLS
+    `owner_id = auth.uid()`) no llevan workspace_id.
+
+## Consecuencias
+- Aislamiento probado con `scripts/test-rls.sh` (Postgres de Supabase local).
+- El front debe desplegarse **después** de aplicar la migración (lee
+  `platform_admins`/`workspace_members`).
+- `lead_discoveries.place_id` pasa de único global a único por workspace;
+  los upserts usan `onConflict: 'workspace_id,place_id'`.
