@@ -208,7 +208,8 @@ const ENRICH_BATCH_SIZE = 3; // lote por llamada → cada request cabe en el lí
 export async function monidOrchestrate(
   text: string,
   onProgress?: (p: OrchestrateProgress) => void,
-  opts: { maxLeads?: number } = {},
+  /** deep = análisis profundo (PDL): ~5x más créditos por lead. */
+  opts: { maxLeads?: number; deep?: boolean } = {},
 ): Promise<OrchestrateResult> {
   // FASE 1 — descubrimiento (Maps/Clay), rapidísimo.
   const d = await invoke('orchestrate', { text, maxLeads: opts.maxLeads });
@@ -217,11 +218,11 @@ export async function monidOrchestrate(
   const targets = (d.targets ?? []) as OrchestrateTarget[];
   onProgress?.({ phase: 'discover', done: targets.length, total: targets.length });
 
-  // FASE 2 — enriquecer en lotes chicos (PDL + Hunter + score).
+  // FASE 2 — enriquecer en lotes chicos (Hunter + score; PDL solo si deep).
   const leads: OrchestrateLead[] = [];
   for (let i = 0; i < targets.length; i += ENRICH_BATCH_SIZE) {
     const batch = targets.slice(i, i + ENRICH_BATCH_SIZE);
-    const r = await invoke('enrich-batch', { targets: batch });
+    const r = await invoke('enrich-batch', { targets: batch, deep: opts.deep === true });
     if ((r as { error?: string })?.error) throw new Error((r as { error: string }).error);
     leads.push(...((r.leads ?? []) as OrchestrateLead[]));
     onProgress?.({ phase: 'enrich', done: Math.min(i + ENRICH_BATCH_SIZE, targets.length), total: targets.length });

@@ -744,13 +744,17 @@ async function discoverTargets(intent: Intent, maxLeads: number): Promise<Target
   }));
 }
 
-/** FASE 2 — enriquecer UN target (PDL firma + Hunter emails + score). ~3-8s. */
-async function enrichTarget(d: Target): Promise<LeadRow> {
+/** FASE 2 — enriquecer UN target (Hunter emails + score; PDL solo si `deep`).
+ *  PDL ($0,10/empresa) fue el 78% del costo en prod y casi no tiene negocios
+ *  locales: queda OPCIONAL ("análisis profundo"), apagado por defecto. */
+async function enrichTarget(d: Target, deep = false): Promise<LeadRow> {
   const domain = d.domain;
   let senales: Record<string, unknown> = {};
   let emails: Record<string, unknown>[] = [];
   if (domain) {
-    try { const firm = await enrichFirm(domain); senales = (firm.senales as Record<string, unknown>) ?? {}; } catch { /* firma falla → sigue */ }
+    if (deep) {
+      try { const firm = await enrichFirm(domain); senales = (firm.senales as Record<string, unknown>) ?? {}; } catch { /* firma falla → sigue */ }
+    }
     try { const enr = await enrichCompany({ domain }); emails = (enr.emails as Record<string, unknown>[]) ?? []; } catch { /* emails fallan → sigue */ }
   }
   const score = scoreFacturacion({ ...(senales as { empleados?: number; antiguedad?: number; founded?: number }), resenas: d.reviewCount ?? undefined });
@@ -765,10 +769,10 @@ async function enrichTarget(d: Target): Promise<LeadRow> {
 }
 
 /** Enriquecer un LOTE chico (≤3) con throttle. Una llamada = un lote < 15s. */
-async function enrichBatch(targets: Target[]): Promise<LeadRow[]> {
+async function enrichBatch(targets: Target[], deep = false): Promise<LeadRow[]> {
   const leads: LeadRow[] = [];
   for (const t of targets) {
-    try { leads.push(await enrichTarget(t)); } catch { /* un lead que falla no tumba el lote */ }
+    try { leads.push(await enrichTarget(t, deep)); } catch { /* un lead que falla no tumba el lote */ }
     if (targets.length > 1) await new Promise((r) => setTimeout(r, 400));
   }
   return leads;
@@ -931,14 +935,14 @@ async function dispatch(action: string, body: any, ctx: Ctx, admin: ReturnType<t
       // FASE 1 (rapidísimo): parsea intención + descubre targets (Maps/Clay).
       // Devuelve los targets SIN enriquecer; el front los enriquece en lotes.
       const text = String(body.text ?? body.prompt ?? '').trim();
-      if (!text) return json({ error: 'Dime qué querés buscar (ej. "dame dentistas en Quito que sostengan el ticket")' }, 400);
+      if (!text) return json({ error: 'Dime qué quieres buscar (ej. "dame dentistas en Quito que sostengan el ticket")' }, 400);
       const requested = Math.min(Math.max(Number(body.maxLeads) || 8, 1), 20);
       const allow = searchAllowance(await searchLimits(admin, ctx.workspaceId), requested);
       if (!allow.allowed) return json({ error: allow.message, code: `limit_${allow.reason}` }, 429);
       const maxLeads = allow.maxLeads;
       const intent = await parseIntent(text);
       if (!intent.city && intent.tipo === 'local') {
-        return json({ error: 'No detecté una ciudad. Probá: "dame dentistas en Quito que sostengan el ticket".', intent }, 422);
+        return json({ error: 'No detecté una ciudad. Prueba: "dame dentistas en Quito que sostengan el ticket".', intent }, 422);
       }
       const targets = await discoverTargets(intent, maxLeads);
       await recordSearch(admin, ctx, 'orchestrate', targets.length);
@@ -950,7 +954,7 @@ async function dispatch(action: string, body: any, ctx: Ctx, admin: ReturnType<t
       const rawTargets = Array.isArray(body.targets) ? body.targets.slice(0, 3) : [];
       if (!rawTargets.length) return json({ error: 'targets requerido (lote ≤3)' }, 400);
       const targets = rawTargets.map((t: unknown) => t as Target);
-      const leads = await enrichBatch(targets);
+      const leads = await enrichBatch(targets, body.deep === true);
       return json({ leads, provider: 'monid' });
     }
 

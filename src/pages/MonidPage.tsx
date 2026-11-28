@@ -193,6 +193,8 @@ export function MonidPage() {
 
   // Orquestación — un solo disparo
   const [prompt, setPrompt] = useState('');
+  // Análisis profundo (PDL): opcional porque cuesta ~5x más créditos por lead.
+  const [deep, setDeep] = useState(false);
   const [orch, setOrch] = useState<OrchestrateResult | null>(null);
   const [orching, setOrching] = useState(false);
   const [orchProgress, setOrchProgress] = useState<string | null>(null);
@@ -215,7 +217,7 @@ export function MonidPage() {
         if (p.phase === 'discover') setOrchProgress(`Encontré ${p.total} prospectos, enriqueciendo…`);
         else if (p.phase === 'enrich') setOrchProgress(`Enriqueciendo ${p.done}/${p.total}…`);
         else setOrchProgress('Buscando contactos de decisión…');
-      }, { maxLeads: 8 });
+      }, { maxLeads: 8, deep });
       setOrchProgress(null);
       setOrch(result);
     } catch (err) {
@@ -274,7 +276,7 @@ export function MonidPage() {
       setClayPeople(clay);
       setApolloPeople(apollo);
       if (!clay.length && !apollo.length) {
-        setError('Sin resultados de Clay ni Apollo. Probá otro título o query.');
+        setError('Sin resultados de Clay ni Apollo. Prueba otro cargo o búsqueda.');
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Fallo la búsqueda de personas.');
@@ -372,12 +374,12 @@ export function MonidPage() {
               </span>
               <div>
                 <p className="text-sm font-semibold text-surface-900">Prospección completa</p>
-                <p className="text-xs text-surface-400">Decís qué querés y el sistema decide qué tools usar — Maps, firma, emails, score y decision-makers en una corrida.</p>
+                <p className="text-xs text-surface-400">Dime qué buscas y la app encuentra los negocios, sus emails, qué tan grandes son y quién decide.</p>
               </div>
             </div>
             <form onSubmit={runOrchestrate} className="flex flex-wrap items-end gap-2">
               <label className="flex-1 min-w-[260px]">
-                <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-surface-400">Qué querés encontrar</span>
+                <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-surface-400">Qué quieres encontrar</span>
                 <input
                   className={inputCls}
                   placeholder={`Dame dentistas en ${exampleCity} que sostengan el ticket de $500/mes`}
@@ -390,6 +392,24 @@ export function MonidPage() {
                 {orching ? 'Minando…' : 'Encontrar'}
               </button>
             </form>
+            <label className="mt-3 flex min-h-[44px] cursor-pointer items-start gap-3 rounded-lg border border-surface-200 px-3 py-2.5 hover:bg-surface-50">
+              <input
+                type="checkbox"
+                className="mt-0.5 h-5 w-5 rounded border-surface-300 text-brand-600"
+                checked={deep}
+                onChange={(e) => setDeep(e.target.checked)}
+              />
+              <span className="text-sm leading-snug">
+                <span className="font-medium text-surface-800">Análisis profundo de cada empresa</span>
+                <span className="block text-xs text-surface-500">Agrega empleados y año de fundación. Úsalo con empresas grandes o B2B.</span>
+                {deep && (
+                  <span className="mt-1 flex items-center gap-1 text-xs font-medium text-amber-700">
+                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    Consume unas 5 veces más créditos por búsqueda.
+                  </span>
+                )}
+              </span>
+            </label>
             {orching && (
               <p className="mt-2 flex items-center gap-1.5 text-xs text-surface-400">
                 <Loader2 className="h-3 w-3 animate-spin" />
@@ -411,7 +431,7 @@ export function MonidPage() {
                 <span className="text-surface-500">{orch.matched} de {orch.total} cumplen el objetivo</span>
               </div>
               {orch.leads.length === 0 ? (
-                <p className="text-sm text-surface-500">Ningún negocio alcanzó ese nivel. Aflojá el filtro o probá otra ciudad.</p>
+                <p className="text-sm text-surface-500">Ningún negocio alcanzó ese nivel. Afloja el filtro o prueba otra ciudad.</p>
               ) : (
                 <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
                   {orch.leads.map((l, i) => (
