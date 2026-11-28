@@ -845,6 +845,9 @@ Deno.serve(async (req) => {
     }
 
     if (action === 'balance') {
+      // Saldo de la wallet Monid de ZerionStudio: no se expone a usuarios del
+      // producto. F1: pasa a super-admin de plataforma + uso por workspace.
+      if (caller.role !== 'admin') return json({ error: 'Solo administradores' }, 403);
       requireKey();
       return json(await monidGet('/v1/wallet/balance'));
     }

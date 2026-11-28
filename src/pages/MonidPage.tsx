@@ -17,6 +17,8 @@ import {
   Briefcase, Phone, BadgeCheck, MapPin, TrendingUp, Hash, CalendarDays, Sparkles,
 } from 'lucide-react';
 import { AppLayout } from '../components/layout/AppLayout';
+import { useAuth } from '../context/AuthContext';
+import { isPlatformOwner } from '../lib/productModules';
 import { cn } from '../lib/utils';
 import {
   monidSearch, monidPeople, monidFirm, monidDecisionMakers, monidBalance, monidEnrich, monidOrchestrate, monidReveal,
@@ -40,7 +42,8 @@ import {
 function Section({ icon: Icon, title, killed, children }: {
   icon: typeof Search;
   title: string;
-  killed: string;
+  /** Qué suscripción reemplaza — jerga interna, solo la ve el dueño de la plataforma. */
+  killed?: string;
   children: React.ReactNode;
 }) {
   const [open, setOpen] = useState(true);
@@ -57,9 +60,11 @@ function Section({ icon: Icon, title, killed, children }: {
           </span>
           <div>
             <p className="text-sm font-semibold text-surface-900">{title}</p>
-            <p className="text-xs text-surface-400">
-              <span className="font-medium text-brand-600">Mata</span> {killed}
-            </p>
+            {killed && (
+              <p className="text-xs text-surface-400">
+                <span className="font-medium text-brand-600">Mata</span> {killed}
+              </p>
+            )}
           </div>
         </div>
         <ChevronDown className={cn('h-4 w-4 text-surface-400 transition-transform', open && 'rotate-180')} />
@@ -147,6 +152,9 @@ function DecisionMakerCard({ p }: { p: ContactPerson }) {
 // Página
 // ---------------------------------------------------------------------------
 export function MonidPage() {
+  const { user } = useAuth();
+  // El saldo es de la wallet Monid de ZerionStudio: solo lo ve el dueño.
+  const owner = isPlatformOwner(user);
   const [balance, setBalance] = useState<{ value: number; currency: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -187,8 +195,9 @@ export function MonidPage() {
   const [revealingFor, setRevealingFor] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!owner) return;
     monidBalance().then((b) => setBalance(b.balance)).catch(() => undefined);
-  }, []);
+  }, [owner]);
 
   async function runOrchestrate(e: React.FormEvent) {
     e.preventDefault();
@@ -322,24 +331,26 @@ export function MonidPage() {
 
   return (
     <AppLayout
-      title="Monid"
-      subtitle="Un solo proveedor pay-per-use para matar 5 suscripciones: Apify · Clay · Apollo · Hunter · PDL · ContactOut."
+      title="Buscar clientes"
+      subtitle="Dile qué tipo de negocio y en qué ciudad: encontramos empresas reales, sus datos y quién decide."
     >
-      {/* Balanza + status */}
-      <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-100 bg-brand-50/50 px-4 py-3">
-        <span className="inline-flex items-center gap-2 text-sm text-surface-700">
-          <Zap className="h-4 w-4 text-brand-600" />
-          Pasarela <span className="font-semibold">Monid</span> activa
-        </span>
-        <span className="inline-flex items-center gap-1.5 text-sm text-surface-600">
-          <Wallet className="h-4 w-4 text-surface-400" />
-          {balance ? (
-            <>Saldo <span className="font-semibold tabular-nums">{balance.currency} {balance.value.toFixed(2)}</span></>
-          ) : (
-            <Busy text="leyendo saldo…" />
-          )}
-        </span>
-      </div>
+      {/* Balanza + status (solo dueño de la plataforma) */}
+      {owner && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-brand-100 bg-brand-50/50 px-4 py-3">
+          <span className="inline-flex items-center gap-2 text-sm text-surface-700">
+            <Zap className="h-4 w-4 text-brand-600" />
+            Pasarela <span className="font-semibold">Monid</span> activa
+          </span>
+          <span className="inline-flex items-center gap-1.5 text-sm text-surface-600">
+            <Wallet className="h-4 w-4 text-surface-400" />
+            {balance ? (
+              <>Saldo <span className="font-semibold tabular-nums">{balance.currency} {balance.value.toFixed(2)}</span></>
+            ) : (
+              <Busy text="leyendo saldo…" />
+            )}
+          </span>
+        </div>
+      )}
 
       {error && (
         <p className="mb-5 flex items-center gap-1.5 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">
@@ -449,7 +460,7 @@ export function MonidPage() {
         </section>
 
         {/* 1. Apify → Google Maps */}
-        <Section icon={Search} title="Buscador local (Google Maps)" killed="Apify mensualidad → pay-per-use">
+        <Section icon={Search} title="Buscador local (Google Maps)" killed={owner ? 'Apify mensualidad → pay-per-use' : undefined}>
           <form onSubmit={runSearch} className="flex flex-wrap items-end gap-2">
             <label className="flex-1 min-w-[160px]">
               <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-surface-400">Tipo de negocio</span>
@@ -492,7 +503,7 @@ export function MonidPage() {
         </Section>
 
         {/* 2/3. Clay + Apollo → personas */}
-        <Section icon={Users} title="Prospección de personas" killed="Clay $349 · Apollo $49">
+        <Section icon={Users} title="Prospección de personas" killed={owner ? 'Clay $349 · Apollo $49' : undefined}>
           <form onSubmit={runPeople} className="space-y-2">
             <div>
               <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-surface-400">Query Clay (avanzado)</span>
@@ -554,7 +565,7 @@ export function MonidPage() {
         </Section>
 
         {/* 4. Hunter → emails */}
-        <Section icon={Mail} title="Emails de empresa" killed="Hunter.io plan">
+        <Section icon={Mail} title="Emails de empresa" killed={owner ? 'Hunter.io plan' : undefined}>
           <form onSubmit={runHunter} className="flex flex-wrap items-end gap-2">
             <label className="flex-1 min-w-[200px]">
               <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-surface-400">Dominio</span>
@@ -573,7 +584,7 @@ export function MonidPage() {
         </Section>
 
         {/* 5. PDL → firma */}
-        <Section icon={Building2} title="Enriquecimiento de empresa" killed="PDL · Akta · Clay">
+        <Section icon={Building2} title="Enriquecimiento de empresa" killed={owner ? 'PDL · Akta · Clay' : undefined}>
           <form onSubmit={runFirm} className="flex flex-wrap items-end gap-2">
             <label className="flex-1 min-w-[200px]">
               <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-surface-400">Sitio web</span>
@@ -604,7 +615,7 @@ export function MonidPage() {
         </Section>
 
         {/* 6. ContactOut → decision-makers */}
-        <Section icon={Contact} title="Decision-makers" killed="ContactOut">
+        <Section icon={Contact} title="Decision-makers" killed={owner ? 'ContactOut' : undefined}>
           <form onSubmit={runDm} className="flex flex-wrap items-end gap-2">
             <label className="flex-1 min-w-[200px]">
               <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-surface-400">Empresa (nombre o dominio)</span>
