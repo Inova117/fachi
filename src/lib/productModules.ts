@@ -9,8 +9,7 @@ import { isRoadmapOwner } from './roadmapGate';
 //                Minero, Lead Finder/Apify): solo el dueño de la plataforma.
 //
 // Los módulos de plataforma NO se borran: se desconectan del producto con este
-// gate. Hoy el dueño se resuelve con isRoadmapOwner (hardcode "117mgd"); en F1
-// se reemplaza por el rol super-admin de plataforma sin tocar a los callers.
+// gate. El dueño = super-admin de plataforma (platform_admins, F1).
 // ============================================================================
 export type ModuleScope = 'product' | 'platform';
 

@@ -55,7 +55,7 @@ export default function App() {
           <Route path="/actividad" element={<Private><ActivityPage /></Private>} />
           <Route path="/reportes" element={<Private><ReportsPage /></Private>} />
           <Route path="/equipo" element={<Private adminOnly><TeamPage /></Private>} />
-          {/* Roadmap Zerion: módulo personal del fundador (ownerOnly = solo admin 117mgd…) */}
+          {/* Roadmap Zerion: módulo personal del fundador (ownerOnly = super-admin de plataforma) */}
           <Route path="/roadmap" element={<Private ownerOnly><RoadmapPage /></Private>} />
           {/* Minero de Prospectos: sistema personal de outreach del fundador (solo él) */}
           <Route path="/prospectos" element={<Private ownerOnly><ProspectosPage /></Private>} />

@@ -20,6 +20,18 @@ export interface User {
   avatarColor: string; // used for the avatar chip when there's no image
   active: boolean;
   createdAt: ISODate;
+  /** Super-admin de la plataforma ZerionStudio (tabla platform_admins). */
+  isPlatformAdmin?: boolean;
+  /** Espacio de trabajo del usuario (multi-workspace, F1). */
+  workspace?: WorkspaceInfo | null;
+}
+
+export interface WorkspaceInfo {
+  id: UUID;
+  name: string;
+  country: string;
+  currency: string;
+  isPlatform: boolean;
 }
 
 /** Only exists in the mock/local layer — Supabase Auth stores the real hash. */
@@ -362,7 +374,7 @@ export interface EmployeeStats {
 
 // ---------------------------------------------------------------------------
 // Roadmap Zerion (Guía Diaria V1) — plan personal del fundador, 12 semanas.
-// Módulo visible SOLO para el owner (admin id 117mgd…). El DIARIO es la
+// Módulo visible SOLO para el owner (super-admin de plataforma). El DIARIO es la
 // fuente de verdad: semanas, meses, KPIs y gates se derivan de él.
 // ---------------------------------------------------------------------------
 export type RoadmapActivityStatus = 'pendiente' | 'hecho' | 'cancelado';

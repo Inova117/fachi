@@ -12,7 +12,7 @@ import { RoadmapTab } from '../components/roadmap/RoadmapTab';
 
 /**
  * Roadmap Zerion (Guía Diaria V1) — módulo personal del fundador.
- * La ruta está protegida con ownerOnly (solo el admin id 117mgd…).
+ * La ruta está protegida con ownerOnly (solo super-admins de plataforma).
  */
 export function RoadmapPage() {
   const { doc, loading, error, ...actions } = useRoadmap();

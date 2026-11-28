@@ -4,6 +4,7 @@ import type { User } from '../types';
 import { authService } from '../services/authService';
 import { ensureSeeded } from '../services/db';
 import { USE_SUPABASE } from '../lib/supabaseClient';
+import { setActiveLocale } from '../lib/locale';
 
 interface AuthContextValue {
   user: User | null;
@@ -18,6 +19,11 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
+
+  // País/moneda del workspace → formatos (WhatsApp, dinero) de toda la app.
+  useEffect(() => {
+    setActiveLocale(user?.workspace?.country, user?.workspace?.currency);
+  }, [user?.workspace?.country, user?.workspace?.currency]);
 
   useEffect(() => {
     if (!USE_SUPABASE) ensureSeeded(); // only bootstrap the local mock, never in prod

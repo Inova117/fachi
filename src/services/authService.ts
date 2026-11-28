@@ -1,4 +1,4 @@
-import type { User } from '../types';
+import type { User, WorkspaceInfo } from '../types';
 import { table, session, delay } from './db';
 import { supabase } from '../lib/supabaseClient';
 import { rowToUser } from './mappers';
@@ -22,10 +22,34 @@ export interface AuthService {
 /** Returns the profile, null if it genuinely doesn't exist (PGRST116), or THROWS
  *  on a transient/other error so callers can avoid destroying a valid session. (#10) */
 async function fetchProfile(id: string): Promise<User | null> {
-  const { data, error } = await supabase!.from('profiles').select('*').eq('id', id).single();
-  if (error && error.code !== 'PGRST116') throw error;
-  return data ? rowToUser(data) : null;
+  const [prof, pa, member] = await Promise.all([
+    supabase!.from('profiles').select('*').eq('id', id).single(),
+    // RLS: cada usuario solo ve su propia fila de platform_admins / membresía.
+    supabase!.from('platform_admins').select('user_id').eq('user_id', id).maybeSingle(),
+    supabase!.from('workspace_members').select('workspace_id').eq('user_id', id).maybeSingle(),
+  ]);
+  if (prof.error && prof.error.code !== 'PGRST116') throw prof.error;
+  if (pa.error) throw pa.error;
+  if (member.error) throw member.error;
+  if (!prof.data) return null;
+
+  let workspace: WorkspaceInfo | null = null;
+  if (member.data?.workspace_id) {
+    const { data: ws, error } = await supabase!.from('workspaces')
+      .select('id, name, country, currency, is_platform').eq('id', member.data.workspace_id).maybeSingle();
+    if (error) throw error;
+    if (ws) workspace = { id: ws.id, name: ws.name, country: ws.country, currency: ws.currency, isPlatform: ws.is_platform };
+  }
+  return { ...rowToUser(prof.data), isPlatformAdmin: !!pa.data, workspace };
 }
+
+/** Modo mock (QA local sin Supabase): el admin semilla es el dueño de la plataforma. */
+const MOCK_WORKSPACE: WorkspaceInfo = {
+  id: '00000000-0000-4000-8000-000000000001', name: 'ZerionStudio', country: 'Ecuador', currency: 'USD', isPlatform: true,
+};
+const withMockWorkspace = (u: User): User => ({
+  ...u, workspace: MOCK_WORKSPACE, isPlatformAdmin: u.email === 'admin@zerionstudio.com',
+});
 
 const supabaseAuthService: AuthService = {
   async signIn(email, password) {
@@ -114,7 +138,7 @@ const mockAuthService: AuthService = {
     if (!user.active)
       return { user: null, error: 'Tu cuenta está desactivada. Contacta al administrador.' };
     session.set(user.id);
-    return { user, error: null };
+    return { user: withMockWorkspace(user), error: null };
   },
 
   async signOut() {
@@ -130,7 +154,7 @@ const mockAuthService: AuthService = {
       session.set(null);
       return null;
     }
-    return user;
+    return withMockWorkspace(user);
   },
 
   onAuthChange() {

@@ -1,20 +1,12 @@
 import type { User } from '../types';
 
 // ============================================================================
-// Gate de visibilidad del módulo Roadmap Zerion.
-// El dueño es Martín. Su identificador visible en el CRM es "117mgd" — es el
-// NOMBRE de perfil (derivado del email), NO el auth id: los UUID de Supabase
-// son hexadecimales (0-9a-f) y "117mgd" contiene 'm'/'g', así que matchear el
-// id nunca podría funcionar (bug corregido: se matchea nombre/email).
-// Fallback por email admin@zerionstudio.com = modo mock (QA local sin Supabase).
-// Los empleados NUNCA lo ven.
+// Gate de visibilidad del módulo Roadmap Zerion (y demás módulos internos).
+// Multi-workspace (F1): el dueño ya NO se detecta por un marcador en el
+// nombre/email ("117mgd"); es quien está en la tabla platform_admins
+// (super-admin de la plataforma). authService lo carga en user.isPlatformAdmin.
+// Los empleados y los admins de otros workspaces NUNCA lo ven.
 // ============================================================================
 export function isRoadmapOwner(u: User | null | undefined): boolean {
-  if (!u || u.role !== 'admin') return false;
-  const marker = '117mgd';
-  return (
-    u.name.toLowerCase().includes(marker) ||
-    u.email.toLowerCase().includes(marker) ||
-    u.email === 'admin@zerionstudio.com'
-  );
+  return u?.isPlatformAdmin === true;
 }

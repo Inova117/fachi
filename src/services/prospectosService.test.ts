@@ -124,8 +124,10 @@ describe('gate ownerOnly de la tab', () => {
     avatarColor: '#000', active: true, createdAt: '2026-01-01T00:00:00.000Z',
     ...over,
   });
-  it('deja pasar al fundador (admin demo) y bloquea al staff', () => {
-    expect(isRoadmapOwner(mk({ email: 'admin@zerionstudio.com' }))).toBe(true);
+  it('deja pasar al super-admin de plataforma y bloquea al staff', () => {
+    expect(isRoadmapOwner(mk({ email: 'admin@zerionstudio.com', isPlatformAdmin: true }))).toBe(true);
+    // el email del admin demo ya no basta: el permiso viene de platform_admins
+    expect(isRoadmapOwner(mk({ email: 'admin@zerionstudio.com' }))).toBe(false);
     expect(isRoadmapOwner(mk({ email: 'lucia@zerionstudio.com', role: 'employee' }))).toBe(false);
     // otro admin cualquiera NO ve el módulo personal
     expect(isRoadmapOwner(mk({ email: 'otro@empresa.com', name: 'Otro' }))).toBe(false);

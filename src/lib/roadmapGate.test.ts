@@ -1,7 +1,7 @@
 // ============================================================================
-// Tests del gate de visibilidad del Roadmap. El identificador "117mgd" es el
-// NOMBRE de perfil (del email) del fundador — NO el auth id (UUID hex, donde
-// 'm'/'g' no existen). El gate matchea nombre/email y jamás empleados.
+// Tests del gate de visibilidad del Roadmap / módulos internos. Desde F1 el
+// dueño es el super-admin de plataforma (platform_admins → isPlatformAdmin);
+// ningún marcador en nombre/email da acceso.
 // ============================================================================
 import { describe, expect, it } from 'vitest';
 import type { User } from '../types';
@@ -19,30 +19,20 @@ const user = (over: Partial<User>): User => ({
 });
 
 describe('isRoadmapOwner', () => {
-  it('admin cuyo nombre es 117mgd → dueño (caso real de prod)', () => {
-    expect(isRoadmapOwner(user({ role: 'admin', name: '117mgd' }))).toBe(true);
+  it('super-admin de plataforma → dueño', () => {
+    expect(isRoadmapOwner(user({ role: 'admin', isPlatformAdmin: true }))).toBe(true);
   });
 
-  it('admin cuyo email contiene 117mgd → dueño', () => {
-    expect(isRoadmapOwner(user({ role: 'admin', name: 'Martín', email: '117mgd@gmail.com' }))).toBe(true);
+  it('el viejo marcador "117mgd" ya NO da acceso', () => {
+    expect(isRoadmapOwner(user({ role: 'admin', name: '117mgd', email: '117mgd@gmail.com' }))).toBe(false);
   });
 
-  it('UUID con prefijo 117… NO basta por sí solo (hex no admite m/g)', () => {
-    expect(
-      isRoadmapOwner(user({ role: 'admin', id: '117mgd-xxxx', name: 'Otro Admin', email: 'otro@zerionstudio.com' }))
-    ).toBe(false);
+  it('admin de otro workspace → NO dueño', () => {
+    expect(isRoadmapOwner(user({ role: 'admin', isPlatformAdmin: false }))).toBe(false);
   });
 
-  it('admin demo del mock → dueño (fallback de QA local)', () => {
-    expect(isRoadmapOwner(user({ role: 'admin', name: 'Martín (Fundador)', email: 'admin@zerionstudio.com' }))).toBe(true);
-  });
-
-  it('empleado con nombre parecido → NO dueño', () => {
-    expect(isRoadmapOwner(user({ role: 'employee', name: '117mgd' }))).toBe(false);
-  });
-
-  it('otro admin sin el marcador → NO dueño (módulo personal)', () => {
-    expect(isRoadmapOwner(user({ role: 'admin', name: 'Co-fundador', email: 'co@zerionstudio.com' }))).toBe(false);
+  it('dato sin cargar (undefined) → NO dueño', () => {
+    expect(isRoadmapOwner(user({ role: 'admin' }))).toBe(false);
   });
 
   it('usuario nulo → NO dueño', () => {

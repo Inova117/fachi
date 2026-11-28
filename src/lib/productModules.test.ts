@@ -16,8 +16,12 @@ describe('productModules — gate de modo producto', () => {
     expect(canAccessScope('platform', user({}))).toBe(false);
   });
 
-  it('el dueño de la plataforma sí los ve', () => {
-    expect(canAccessScope('platform', user({ name: '117mgd' }))).toBe(true);
+  it('el super-admin de la plataforma sí los ve', () => {
+    expect(canAccessScope('platform', user({ isPlatformAdmin: true }))).toBe(true);
+  });
+
+  it('el viejo marcador "117mgd" ya no abre la plataforma', () => {
+    expect(canAccessScope('platform', user({ name: '117mgd' }))).toBe(false);
   });
 
   it('sin sesión no se ve plataforma', () => {

@@ -23,7 +23,7 @@ import { SEED_VERSION, defaultActivities, defaultDays, defaultMeta } from '../da
 
 // ============================================================================
 // Roadmap Zerion (Guía Diaria V1) — servicio dual mock/Supabase.
-// El módulo es personal del owner (admin 117mgd…): todas las tablas filtran
+// El módulo es personal del owner (super-admin de plataforma): todas las tablas filtran
 // por owner_id = auth.uid() vía RLS; el auto-siembra pobla el diario vacío
 // con el plan del Excel (82 días) la primera vez que se abre.
 // ============================================================================
