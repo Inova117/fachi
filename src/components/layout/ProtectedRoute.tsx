@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../../context/AuthContext';
-import { isRoadmapOwner } from '../../lib/roadmapGate';
+import { isPlatformOwner } from '../../lib/productModules';
 import { PageLoader } from '../ui/misc';
 
 export function ProtectedRoute({
@@ -11,7 +11,7 @@ export function ProtectedRoute({
 }: {
   children: ReactNode;
   adminOnly?: boolean;
-  /** Solo el dueño del Roadmap (admin id 117mgd…) — más estricto que adminOnly. */
+  /** Solo el dueño de la plataforma ZerionStudio (módulos fuera del producto). */
   ownerOnly?: boolean;
 }) {
   const { user, loading, isAdmin } = useAuth();
@@ -30,7 +30,7 @@ export function ProtectedRoute({
   if (adminOnly && !isAdmin) {
     return <Navigate to="/" replace />;
   }
-  if (ownerOnly && !isRoadmapOwner(user)) {
+  if (ownerOnly && !isPlatformOwner(user)) {
     return <Navigate to="/" replace />;
   }
   return <>{children}</>;

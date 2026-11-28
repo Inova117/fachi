@@ -45,7 +45,8 @@ export default function App() {
           <Route path="/login" element={<LoginPage />} />
           <Route path="/" element={<Private><DashboardPage /></Private>} />
           <Route path="/hoy" element={<Private><HoyPage /></Private>} />
-          <Route path="/lead-finder" element={<Private><LeadFinderPage /></Private>} />
+          {/* Lead Finder V1 (Apify): plan B interno, fuera del producto (usa Monid) */}
+          <Route path="/lead-finder" element={<Private ownerOnly><LeadFinderPage /></Private>} />
           <Route path="/copilot" element={<Private><CopilotPage /></Private>} />
           <Route path="/copilot/metricas" element={<Private><CopilotMetricsPage /></Private>} />
           <Route path="/leads" element={<Private><LeadsPage /></Private>} />
@@ -58,8 +59,8 @@ export default function App() {
           <Route path="/roadmap" element={<Private ownerOnly><RoadmapPage /></Private>} />
           {/* Minero de Prospectos: sistema personal de outreach del fundador (solo él) */}
           <Route path="/prospectos" element={<Private ownerOnly><ProspectosPage /></Private>} />
-          {/* Monid V2: pasarela pay-per-use que mata Apify/Clay/Apollo/Hunter/PDL/ContactOut */}
-          <Route path="/monid" element={<Private ownerOnly><MonidPage /></Private>} />
+          {/* Monid V2: motor de búsqueda del producto ("Buscar clientes") */}
+          <Route path="/monid" element={<Private><MonidPage /></Private>} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </BrowserRouter>

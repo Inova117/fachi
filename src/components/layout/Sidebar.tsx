@@ -19,7 +19,7 @@ import { useMemo } from 'react';
 import { useAuth } from '../../context/AuthContext';
 import { useData } from '../../context/DataContext';
 import { followUpBucket } from '../../lib/followUp';
-import { isRoadmapOwner } from '../../lib/roadmapGate';
+import { canAccessScope, type ModuleScope } from '../../lib/productModules';
 import { Avatar } from '../ui/Avatar';
 import { roleLabel } from '../../lib/constants';
 import { cn } from '../../lib/utils';
@@ -29,7 +29,8 @@ interface NavItem {
   label: string;
   icon: typeof LayoutDashboard;
   adminOnly?: boolean;
-  ownerOnly?: boolean;
+  /** 'platform' = herramienta interna de ZerionStudio, fuera del producto. */
+  scope?: ModuleScope;
 }
 
 const NAV: NavItem[] = [
@@ -39,20 +40,21 @@ const NAV: NavItem[] = [
   { to: '/', label: 'Panel', icon: LayoutDashboard },
   // La vista HOY es el centro de mando del vendedor: solo lo que toca hoy.
   { to: '/hoy', label: 'Hoy', icon: CalendarDays },
-  { to: '/lead-finder', label: 'Lead Finder', icon: Radar },
+  // Motor de búsqueda del producto: Monid (pasarela pay-per-use).
+  { to: '/monid', label: 'Buscar clientes', icon: Zap },
   { to: '/leads', label: 'Prospectos', icon: KanbanSquare },
   { to: '/tareas', label: 'Tareas', icon: CheckSquare },
   { to: '/actividad', label: 'Actividad', icon: ClipboardList },
   { to: '/copilot/metricas', label: 'Llamadas', icon: PhoneCall },
   { to: '/reportes', label: 'Reportes', icon: BarChart3 },
-  // Guía Diaria V1: módulo personal del fundador. ownerOnly = solo Martín
-  // (admin id 117mgd…); ni empleados ni otros admins lo ven.
-  { to: '/roadmap', label: 'Roadmap', icon: Map, ownerOnly: true },
-  // Minero de Prospectos: sistema personal de outreach del fundador (solo él).
-  { to: '/prospectos', label: 'Minero', icon: Crosshair, ownerOnly: true },
-  // Monid V2: pasarela pay-per-use (mata Apify/Clay/Apollo/Hunter/PDL/ContactOut).
-  { to: '/monid', label: 'Monid', icon: Zap, ownerOnly: true },
   { to: '/equipo', label: 'Equipo', icon: Users, adminOnly: true },
+  // ── Plataforma ZerionStudio (fuera del producto vendible) ──
+  // Guía Diaria V1 + Finanzas: módulo personal del fundador.
+  { to: '/roadmap', label: 'Roadmap', icon: Map, scope: 'platform' },
+  // Minero de Prospectos: sistema personal de outreach del fundador.
+  { to: '/prospectos', label: 'Minero', icon: Crosshair, scope: 'platform' },
+  // Lead Finder V1 (Apify): plan B interno; el producto usa Monid.
+  { to: '/lead-finder', label: 'Lead Finder', icon: Radar, scope: 'platform' },
 ];
 
 export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -106,7 +108,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
 
         {/* Nav */}
         <nav className="flex-1 space-y-1 px-3">
-          {NAV.filter((n) => (!n.adminOnly || isAdmin) && (!n.ownerOnly || isRoadmapOwner(user))).map(
+          {NAV.filter((n) => (!n.adminOnly || isAdmin) && canAccessScope(n.scope ?? 'product', user)).map(
             ({ to, label, icon: Icon }) => (
             <NavLink
               key={to}
