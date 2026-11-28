@@ -4,6 +4,7 @@ import { defineConfig } from 'vitest/config';
 // el runner de Node (node:test) — no mezclar runners en una misma corrida.
 export default defineConfig({
   test: {
-    include: ['src/**/*.test.{ts,tsx}'],
+    // + lógica pura compartida de las edge functions (sin APIs de Deno).
+    include: ['src/**/*.test.{ts,tsx}', 'supabase/functions/_shared/**/*.test.ts'],
   },
 });
