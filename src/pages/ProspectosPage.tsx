@@ -26,6 +26,7 @@ import {
   mensajeFrio,
 } from '../lib/prospectoUtils';
 import { NIVEL_FACTURACION, facturaScore, huecoScore, nivelFacturacion, senalesDetalle } from '../lib/facturacion';
+import { NICHOS_BUSQUEDA, nichosPorCategoria, segmentoDeNicho } from '../lib/nichoBusqueda';
 import { cn, colorFromString } from '../lib/utils';
 import { Modal } from '../components/ui/Modal';
 import { EmptyState, PageLoader } from '../components/ui/misc';
@@ -35,16 +36,12 @@ const inputCls =
   'rounded-lg border border-surface-200 bg-white px-3 py-2 text-sm text-surface-800 outline-none transition focus:border-brand-400 focus:ring-2 focus:ring-brand-100';
 const selectCls = cn(inputCls, 'min-w-[10rem]');
 
-/** Nicho → término de búsqueda en Google Maps. Solo elegís nicho y ciudad; el
- *  sistema scrapea y autocompleta empresa, contacto, reseñas, hueco y score. */
-const NICHO_QUERY: Record<ProspectoSegment, string> = {
-  colegio: 'colegio privado',
-  preuniversitario: 'preuniversitario',
-  academia: 'academia',
-  instituto: 'instituto técnico',
-  capacitacion: 'centro de capacitación',
-  otro: 'negocio',
-};
+/** Resuelve el `businessType` que se manda a Apify: si hay nicho libre, ese;
+ *  si no, el query del nicho curado elegido. */
+function resolveBusinessType(nichoKey: string, libre: string): string {
+  if (nichoKey === '__libre__') return libre.trim();
+  return NICHOS_BUSQUEDA.find((n) => n.key === nichoKey)?.query ?? 'negocio';
+}
 
 function ScoreBar({ score }: { score: number }) {
   const color = score >= 70 ? '#f59e0b' : score >= 50 ? '#3b82f6' : '#64748b';
@@ -105,7 +102,8 @@ export function ProspectosPage() {
   const [establecido, setEstablecido] = useState<NivelFacturacion | 'all'>('all');
 
   // Búsqueda automática (elegís nicho + ciudad → Apify autocompleta todo)
-  const [nicho, setNicho] = useState<ProspectoSegment>('colegio');
+  const [nicho, setNicho] = useState<string>('clinica-dental');
+  const [nichoLibre, setNichoLibre] = useState('');
   const [ciudadBusqueda, setCiudadBusqueda] = useState('Quito');
   const [cantidad, setCantidad] = useState(25);
   const [buscando, setBuscando] = useState(false);
@@ -181,13 +179,14 @@ export function ProspectosPage() {
    *  todo como prospectos (autollenado). Solo entran los que no están ya. */
   async function runSearch(e: React.FormEvent) {
     e.preventDefault();
-    if (!ciudadBusqueda.trim() || buscando) return;
+    const bt = resolveBusinessType(nicho, nichoLibre);
+    if (!bt || !ciudadBusqueda.trim() || buscando) return;
     setBuscando(true);
     setError(null);
     setBusquedaMsg('Buscando en Google Maps… puede tardar 1–2 min.');
     try {
       const res = await findLeads({
-        businessType: NICHO_QUERY[nicho],
+        businessType: bt,
         location: ciudadBusqueda.trim(),
         limit: cantidad,
         deep: true,
@@ -247,7 +246,7 @@ export function ProspectosPage() {
         const withTech = byPlace.get(d.placeId) ?? d;
         const liUrl = d.enrichment?.socials?.find((s) => /linkedin/i.test(s));
         const li = liUrl ? liByUrl.get(liUrl) : undefined;
-        await prospectosService.save(ownerId, discoveryToProspectoInput(withTech, nicho, ciudadBusqueda.trim(), li));
+        await prospectosService.save(ownerId, discoveryToProspectoInput(withTech, segmentoDeNicho(nicho), ciudadBusqueda.trim(), li));
         existingKeys.add(key);
         added += 1;
       }
@@ -280,12 +279,27 @@ export function ProspectosPage() {
       <form onSubmit={runSearch} className="rounded-xl border border-surface-200 bg-white p-4">
         <div className="grid gap-3 md:grid-cols-[1fr_1fr_auto_auto] md:items-end">
           <Field label="Nicho">
-            <select className={cn(selectCls, 'w-full')} value={nicho} onChange={(e) => setNicho(e.target.value as ProspectoSegment)}>
-              {SEGMENTS.map((s) => (<option key={s.key} value={s.key}>{s.label}</option>))}
+            <select className={cn(selectCls, 'w-full')} value={nicho} onChange={(e) => setNicho(e.target.value)}>
+              {nichosPorCategoria().map(({ categoria, nichos }) => (
+                <optgroup key={categoria} label={categoria}>
+                  {nichos.map((n) => (<option key={n.key} value={n.key}>{n.label}</option>))}
+                </optgroup>
+              ))}
+              <optgroup label="Búsqueda libre">
+                <option value="__libre__">Otro (escribir rubro)…</option>
+              </optgroup>
             </select>
+            {nicho === '__libre__' && (
+              <input
+                className={cn(inputCls, 'w-full mt-2')}
+                placeholder="Ej. clínica dental, hotel boutique, gimnasio…"
+                value={nichoLibre}
+                onChange={(e) => setNichoLibre(e.target.value)}
+              />
+            )}
           </Field>
           <Field label="Ciudad">
-            <input className={inputCls} placeholder="Quito, Guayaquil, Bogotá, CDMX…" value={ciudadBusqueda} onChange={(e) => setCiudadBusqueda(e.target.value)} />
+            <input className={inputCls} placeholder="Quito, Guayaquil, Bogotá, CDMX, Lima…" value={ciudadBusqueda} onChange={(e) => setCiudadBusqueda(e.target.value)} />
           </Field>
           <Field label="Cantidad">
             <select className={selectCls} value={cantidad} onChange={(e) => setCantidad(Number(e.target.value))}>
