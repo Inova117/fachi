@@ -68,10 +68,15 @@ con tope (decisión 3).
 
 ## Modelo comercial (decisión del fundador, 2026-11-27)
 - Pago único de por vida, por metas: primeros 10 a $99 → $150 → $225 → $299 (se queda).
-- Créditos incluidos: **500 leads/mes los primeros 3 meses, luego 250 leads/mes para siempre**.
+- Créditos incluidos: **400 leads/mes los primeros 3 meses, luego 250 leads/mes para siempre**.
   1 crédito = 1 lead normal; lead con análisis profundo (PDL) = 5 créditos.
 - Más uso: (a) su propia key de Monid (sin límite, no gasta créditos) o
   (b) comprar paquetes de créditos.
 - IA: el cliente trae su key de API (Anthropic/Claude, OpenAI/Codex o Google/Gemini).
 - Reemplaza al tope mensual fijo de $25 como control principal; los límites de
   100 leads/día y 10 búsquedas/hora se mantienen como anti-abuso.
+- Cobro de licencias: **Whop** (decisión 2026-11-27). Verificado en docs.whop.com:
+  planes `one_time` con `stock` (cupos por nivel), `purchase_url` de checkout,
+  webhooks Standard Webhooks (HMAC-SHA256 sobre `{webhook-id}.{webhook-timestamp}.{body}`,
+  header `webhook-signature: v1,<base64>`, secret `ws_...`), eventos
+  `payment.succeeded` / `membership.activated`, y entorno sandbox para pruebas.
