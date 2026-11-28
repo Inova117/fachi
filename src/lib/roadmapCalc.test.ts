@@ -5,6 +5,7 @@
 // kill metrics disparadas con 2 semanas seguidas por debajo del umbral.
 // ============================================================================
 import { describe, expect, it } from 'vitest';
+import { parseISO } from 'date-fns';
 import type { CashMove, RoadmapClient, RoadmapDay } from '../types';
 import {
   PLAN_START,
@@ -149,7 +150,8 @@ describe('computeKpis — kill metrics', () => {
   const meta = defaultMeta();
 
   it('sin datos → pending (no asusta en rojo el día 1)', () => {
-    const rows = computeKpis([], [], meta);
+    // Fecha fija = día 1 del plan: sin ella, el kill de MRR (mes 2) depende del reloj real.
+    const rows = computeKpis([], [], meta, parseISO(meta.planStart));
     for (const r of rows) expect(r.status).toBe('pending');
   });
 
