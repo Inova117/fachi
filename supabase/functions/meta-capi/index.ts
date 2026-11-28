@@ -30,6 +30,7 @@
 // ============================================================================
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { WorkspaceError, requirePlatformWorkspace, resolveCaller } from '../_shared/workspace.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -89,21 +90,17 @@ async function handle(req: Request): Promise<Response> {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
 
-  // Auth: usuario del CRM activo (mismo patrón que copilot / find-leads).
-  const asCaller = createClient(SUPABASE_URL, ANON_KEY, {
-    global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } },
-  });
-  const { data: auth } = await asCaller.auth.getUser();
-  if (!auth?.user) return json({ error: 'No autenticado — vuelve a iniciar sesión' }, 401);
-
+  // Auth + workspace (F1). La integración Meta usa los tokens de ZerionStudio:
+  // solo el workspace de plataforma (Meta por cliente = plan Pro, más adelante).
   const admin = createClient(SUPABASE_URL, SERVICE_ROLE);
-  const { data: caller, error: dbErr } = await admin
-    .from('profiles')
-    .select('id, role, active')
-    .eq('id', auth.user.id)
-    .maybeSingle();
-  if (dbErr) return json({ error: 'No se pudo verificar la cuenta — reintenta' }, 503);
-  if (!caller || caller.active === false) return json({ error: 'Cuenta inactiva' }, 403);
+  let ctx: Awaited<ReturnType<typeof resolveCaller>>;
+  try {
+    ctx = await resolveCaller(req, admin);
+    requirePlatformWorkspace(ctx);
+  } catch (e) {
+    if (e instanceof WorkspaceError) return json({ error: e.message }, e.status);
+    return json({ error: 'No se pudo verificar la cuenta — reintenta' }, 503);
+  }
 
   const body = (await req.json().catch(() => ({}))) as CapiBody;
   const leadId = (body.leadId ?? '').trim();
@@ -125,11 +122,11 @@ async function handle(req: Request): Promise<Response> {
     .from('leads')
     .select('id, assigned_to, email, phone, contact_name, meta_lead_id, fbclid')
     .eq('id', leadId)
+    .eq('workspace_id', ctx.workspaceId)
     .maybeSingle();
   if (leadErr) return json({ error: 'No se pudo leer el lead — reintenta' }, 503);
   if (!lead) return json({ error: 'Lead no encontrado' }, 404);
-  const isAdmin = caller.role === 'admin';
-  if (!isAdmin && lead.assigned_to !== caller.id) {
+  if (!ctx.isWorkspaceAdmin && lead.assigned_to !== ctx.userId) {
     return json({ error: 'No autorizado para este lead' }, 403);
   }
 

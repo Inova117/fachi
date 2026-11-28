@@ -18,6 +18,7 @@
 const VERSION = '2026-08-16.1';
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { WorkspaceError, resolveCaller } from '../_shared/workspace.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -264,24 +265,16 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return json({ ok: true });
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
 
-  const authHeader = req.headers.get('Authorization') ?? '';
-  const asCaller = createClient(SUPABASE_URL, ANON_KEY, {
-    global: { headers: { Authorization: authHeader } },
-  });
-  const { data: auth, error: authErr } = await asCaller.auth.getUser();
-  if (authErr || !auth?.user) {
-    console.error('analyze-site auth failed:', authErr?.message ?? 'no user');
-    return json({ error: 'No autenticado — vuelve a iniciar sesión' }, 401);
-  }
-
+  // Multi-workspace (F1): caller + workspace; el update usa service_role, así
+  // que el ownership (workspace + asignación) se valida AQUÍ, a mano.
   const admin = createClient(SUPABASE_URL, SERVICE_ROLE);
-  const { data: caller } = await admin
-    .from('profiles')
-    .select('id, role, active')
-    .eq('id', auth.user.id)
-    .maybeSingle();
-  if (!caller) return json({ error: 'Tu usuario no tiene perfil en el CRM (tabla profiles).' }, 403);
-  if (caller.active === false) return json({ error: 'Tu cuenta está inactiva' }, 403);
+  let ctx: Awaited<ReturnType<typeof resolveCaller>>;
+  try {
+    ctx = await resolveCaller(req, admin);
+  } catch (e) {
+    if (e instanceof WorkspaceError) return json({ error: e.message }, e.status);
+    return json({ error: 'No se pudo verificar la cuenta' }, 503);
+  }
 
   const body = await req.json().catch(() => ({}));
   if (body.action !== 'analyze') return json({ error: 'Acción desconocida' }, 400);
@@ -291,12 +284,11 @@ Deno.serve(async (req) => {
     : [];
   if (!ids.length) return json({ error: 'discoveryIds requerido (máx 15)' }, 400);
 
-  // Solo las filas del caller (o todas si es admin) — el update usa service_role,
-  // así que el ownership se valida AQUÍ, a mano.
-  const isAdmin = caller.role === 'admin';
-  let q = admin.from('lead_discoveries').select('id, website, enrichment, industry, phone').in('id', ids);
-  if (!isAdmin) q = q.eq('assigned_to', caller.id);
-  const { data: rows, error: selErr } = q;
+  // Solo las filas del workspace y (si no es admin) asignadas al caller.
+  let q = admin.from('lead_discoveries').select('id, website, enrichment, industry, phone')
+    .in('id', ids).eq('workspace_id', ctx.workspaceId);
+  if (!ctx.isWorkspaceAdmin) q = q.eq('assigned_to', ctx.userId);
+  const { data: rows, error: selErr } = await q;
   if (selErr) return json({ error: selErr.message }, 500);
   // Carrera del re-run: el cliente puede mandar IDs que el snapshot del front ya
   // no ve (upsert ignoreDuplicates compitió con un poll atrasado). En vez de 404,

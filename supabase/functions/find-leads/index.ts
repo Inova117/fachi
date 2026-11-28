@@ -21,6 +21,7 @@
 // ============================================================================
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { WorkspaceError, requirePlatformWorkspace, resolveCaller } from '../_shared/workspace.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -255,6 +256,15 @@ Deno.serve(async (req) => {
   }
   if (caller.active === false) return json({ error: 'Tu cuenta está inactiva' }, 403);
 
+  // Multi-workspace (F1): módulo interno — usa el APIFY_TOKEN de ZerionStudio,
+  // así que solo el workspace de plataforma puede llamarlo.
+  try {
+    requirePlatformWorkspace(await resolveCaller(req));
+  } catch (e) {
+    if (e instanceof WorkspaceError) return json({ error: e.message }, e.status);
+    return json({ error: 'No se pudo verificar la cuenta' }, 503);
+  }
+
   if (!APIFY_TOKEN) return json({ error: 'APIFY_TOKEN no configurado en la Edge Function' }, 500);
 
   const body = await req.json().catch(() => ({}));
@@ -418,7 +428,7 @@ Deno.serve(async (req) => {
       if (rows.length) {
         const { data: inserted, error: insErr } = await admin
           .from('lead_discoveries')
-          .upsert(rows, { onConflict: 'place_id', ignoreDuplicates: true })
+          .upsert(rows, { onConflict: 'workspace_id,place_id', ignoreDuplicates: true })
           .select();
         if (insErr) throw new Error(insErr.message);
         discoveries = (inserted ?? []).map((r: Record<string, unknown>) => discoveryFromRow(r));

@@ -18,6 +18,7 @@
 // ============================================================================
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { WorkspaceError, requirePlatformWorkspace, resolveCaller } from '../_shared/workspace.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
@@ -64,6 +65,15 @@ Deno.serve(async (req) => {
   const { data: auth, error: authErr } = await asCaller.auth.getUser();
   if (authErr || !auth?.user) {
     return json({ error: 'No autenticado — vuelve a iniciar sesión' }, 401);
+  }
+
+  // Multi-workspace (F1): módulo interno — usa el APIFY_TOKEN de ZerionStudio,
+  // así que solo el workspace de plataforma puede llamarlo.
+  try {
+    requirePlatformWorkspace(await resolveCaller(req));
+  } catch (e) {
+    if (e instanceof WorkspaceError) return json({ error: e.message }, e.status);
+    return json({ error: 'No se pudo verificar la cuenta' }, 503);
   }
 
   if (!APIFY_TOKEN) return json({ error: 'APIFY_TOKEN no configurado en la Edge Function' }, 500);

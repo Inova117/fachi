@@ -496,7 +496,7 @@ async function runCampaign(admin: ReturnType<typeof createClient>, campaign: Rec
         service: offer,
         enrichment,
       },
-      { onConflict: 'place_id', ignoreDuplicates: true }
+      { onConflict: 'workspace_id,place_id', ignoreDuplicates: true }
     );
     if (!dErr) insertedDiscovery++;
 
