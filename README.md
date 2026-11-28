@@ -28,11 +28,8 @@ npm run build && npm run preview
 
 ### Cuentas de demostración
 
-| Rol       | Correo                     | Contraseña   |
-| --------- | -------------------------- | ------------ |
-| Admin     | `admin@zerionstudio.com`   | `zerion2026` |
-| Empleada  | `lucia@zerionstudio.com`   | `lucia123`   |
-| Empleado  | `diego@zerionstudio.com`   | `diego123`   |
+Solo en **modo mock** (sin `VITE_SUPABASE_*`): las cuentas de prueba están en
+`src/data/seed.ts`. No se publican credenciales en este README.
 
 > Los datos viven en `localStorage`. Para reiniciarlos, borra el almacenamiento del
 > sitio o llama a `resetDB()` desde `src/services/db.ts`.
