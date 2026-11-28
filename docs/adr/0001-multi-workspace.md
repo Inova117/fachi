@@ -53,3 +53,15 @@ con tope (decisión 3).
   `platform_admins`/`workspace_members`).
 - `lead_discoveries.place_id` pasa de único global a único por workspace;
   los upserts usan `onConflict: 'workspace_id,place_id'`.
+
+## Límites de Monid por cliente (decisión del fundador, 2026-11-27)
+- 100 leads por día (zona horaria del workspace) y 10 búsquedas por hora.
+- Tope mensual de gasto: **$25 USD** por workspace (red de seguridad).
+- Plataforma (ZerionStudio): sin límites.
+- Costos observados en prod (1 corrida): Maps $0,003/lead; búsqueda completa
+  $0,064/lead, de los cuales PDL es el 78%.
+
+## Publicación de webs (decisión del fundador, 2026-11-27)
+- **Netlify es el destino principal** (plan gratis permite uso comercial).
+  Vercel queda como opción futura (su plan Hobby es solo no comercial, ToS §4;
+  tiene API de compra de dominios: POST /v1/registrar/domains/{domain}/buy).
