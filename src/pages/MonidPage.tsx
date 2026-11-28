@@ -19,6 +19,7 @@ import {
 import { AppLayout } from '../components/layout/AppLayout';
 import { useAuth } from '../context/AuthContext';
 import { isPlatformOwner } from '../lib/productModules';
+import { COUNTRIES, getActiveCountry } from '../lib/locale';
 import { cn } from '../lib/utils';
 import {
   monidSearch, monidPeople, monidFirm, monidDecisionMakers, monidBalance, monidEnrich, monidOrchestrate, monidReveal,
@@ -155,6 +156,9 @@ export function MonidPage() {
   const { user } = useAuth();
   // El saldo es de la wallet Monid de ZerionStudio: solo lo ve el dueño.
   const owner = isPlatformOwner(user);
+  // Ejemplos según el país del workspace (no asumir Ecuador).
+  const country = getActiveCountry();
+  const exampleCity = COUNTRIES[country].exampleCity;
   const [balance, setBalance] = useState<{ value: number; currency: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -376,7 +380,7 @@ export function MonidPage() {
                 <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-surface-400">Qué querés encontrar</span>
                 <input
                   className={inputCls}
-                  placeholder='Dame dentistas en Quito que sostengan el ticket de $500/mes'
+                  placeholder={`Dame dentistas en ${exampleCity} que sostengan el ticket de $500/mes`}
                   value={prompt}
                   onChange={(e) => setPrompt(e.target.value)}
                 />
@@ -468,7 +472,7 @@ export function MonidPage() {
             </label>
             <label className="flex-1 min-w-[160px]">
               <span className="mb-1 block text-[10px] font-semibold uppercase tracking-wide text-surface-400">Ubicación</span>
-              <input className={inputCls} placeholder="Quito, Ecuador" value={loc} onChange={(e) => setLoc(e.target.value)} />
+              <input className={inputCls} placeholder={`${exampleCity}, ${country}`} value={loc} onChange={(e) => setLoc(e.target.value)} />
             </label>
             <button type="submit" className="btn-primary" disabled={searching}>
               {searching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}

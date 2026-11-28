@@ -9,6 +9,7 @@ import {
 } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { AVATAR_COLORS } from './constants';
+import { getActiveCurrency, whatsappDigits } from './locale';
 
 /** Tailwind-friendly conditional classnames. */
 export const cn = (...inputs: ClassValue[]) => clsx(inputs);
@@ -76,7 +77,7 @@ export const fmtMoney = (n: number): string =>
   n > 0
     ? new Intl.NumberFormat('es-MX', {
         style: 'currency',
-        currency: 'USD',
+        currency: getActiveCurrency(),
         maximumFractionDigits: 0,
       }).format(n)
     : '—';
@@ -114,10 +115,9 @@ export const colorFromString = (s: string): string => {
 export const mailLink = (email: string) => `mailto:${email.trim()}`;
 export const telLink = (phone: string) => `tel:${phone.replace(/[^\d+]/g, '')}`;
 export const waLink = (phone: string, text?: string) => {
-  let digits = phone.replace(/[^\d]/g, '');
-  // Formato local ecuatoriano ("0983175145"): wa.me exige código de país y el
-  // 0 inicial lo rompe — se convierte a 593 + número sin el cero.
-  if (digits.length === 10 && digits.startsWith('09')) digits = `593${digits.slice(1)}`;
+  // wa.me exige código de país: el formato nacional se convierte según el país
+  // del workspace (Ecuador 09… → 5939…, México 52…, etc. — ver lib/locale).
+  const digits = whatsappDigits(phone);
   return `https://wa.me/${digits}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
 };
 export const webLink = (site: string) =>
