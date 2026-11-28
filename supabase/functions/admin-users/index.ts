@@ -11,14 +11,13 @@
 //   action: 'delete'       { userId }                      → deletes the auth user
 //                            (profile cascades; comments.author_id → null)
 //
+// Multi-workspace: el caller debe ser admin/owner de su workspace y SOLO opera
+// sobre usuarios de ese workspace (los nuevos entran vía app_metadata).
+//
 // Deploy:  supabase functions deploy admin-users
 // ============================================================================
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
-
-const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
-const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
+import { WorkspaceError, isUserInWorkspace, resolveCaller, serviceClient } from '../_shared/workspace.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -32,18 +31,22 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: CORS });
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
 
-  // 1) Verify the caller is an authenticated admin.
-  const asCaller = createClient(SUPABASE_URL, ANON_KEY, {
-    global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } },
-  });
-  const { data: me } = await asCaller.auth.getUser();
-  if (!me?.user) return json({ error: 'No autenticado' }, 401);
-  const { data: profile } = await asCaller.from('profiles').select('role').eq('id', me.user.id).single();
-  if (profile?.role !== 'admin') return json({ error: 'Solo el administrador puede gestionar cuentas' }, 403);
+  // 1) Caller = admin (u owner) de SU workspace. Multi-workspace (F1): toda
+  //    operación queda confinada a ese workspace — service_role salta RLS.
+  const admin = serviceClient();
+  let ctx: Awaited<ReturnType<typeof resolveCaller>>;
+  try {
+    ctx = await resolveCaller(req, admin);
+  } catch (e) {
+    if (e instanceof WorkspaceError) return json({ error: e.message }, e.status);
+    return json({ error: 'No se pudo verificar la cuenta' }, 503);
+  }
+  if (!ctx.isWorkspaceAdmin) return json({ error: 'Solo el administrador puede gestionar cuentas' }, 403);
 
-  const admin = createClient(SUPABASE_URL, SERVICE_ROLE);
   const body = await req.json().catch(() => ({}));
   const action = body.action as string;
+  // Ningún userId/reassignTo puede apuntar fuera del workspace del caller.
+  const sameWs = (id: unknown) => typeof id === 'string' && isUserInWorkspace(admin, ctx.workspaceId, id);
 
   // 2) Dispatch.
   if (action === 'create') {
@@ -59,6 +62,9 @@ Deno.serve(async (req) => {
       password,
       email_confirm: true,
       user_metadata: { name, role, avatar_color }, // the DB trigger builds the profile from this
+      // app_metadata solo lo escribe service_role: el trigger lo usa para
+      // meter al usuario en el workspace del admin (el usuario no lo puede falsear).
+      app_metadata: { workspace_id: ctx.workspaceId },
     });
     if (error) return json({ error: error.message }, 400);
     // Return the profile the trigger just created (keeps the client's shape).
@@ -69,6 +75,7 @@ Deno.serve(async (req) => {
   if (action === 'set-password') {
     const { userId, password } = body;
     if (!userId || !password || password.length < 6) return json({ error: 'Datos inválidos' }, 400);
+    if (!(await sameWs(userId))) return json({ error: 'Ese usuario no es de tu equipo' }, 403);
     const { error } = await admin.auth.admin.updateUserById(userId, { password });
     if (error) return json({ error: error.message }, 400);
     return json({ ok: true });
@@ -77,7 +84,12 @@ Deno.serve(async (req) => {
   if (action === 'delete') {
     const { userId, reassignTo } = body;
     if (!userId) return json({ error: 'userId requerido' }, 400);
-    if (userId === me.user.id) return json({ error: 'No puedes eliminar tu propia cuenta' }, 400);
+    if (userId === ctx.userId) return json({ error: 'No puedes eliminar tu propia cuenta' }, 400);
+    if (!(await sameWs(userId))) return json({ error: 'Ese usuario no es de tu equipo' }, 403);
+    if (reassignTo && !(await sameWs(reassignTo))) return json({ error: 'Solo puedes reasignar a alguien de tu equipo' }, 403);
+    const { data: target } = await admin.from('workspace_members').select('role')
+      .eq('workspace_id', ctx.workspaceId).eq('user_id', userId).maybeSingle();
+    if (target?.role === 'owner') return json({ error: 'No puedes eliminar al dueño del espacio' }, 403);
     // Reassign this user's rows FIRST (service_role) so deleting the profile can't
     // violate the assigned_to FK; then delete the auth user. (#16)
     if (reassignTo) {
