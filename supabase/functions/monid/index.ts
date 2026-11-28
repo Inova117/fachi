@@ -36,10 +36,10 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
-  WorkspaceError, monidBudget, recordMonidUsage, resolveCaller, resolveKey, serviceClient,
-  type MonidUsageRow,
+  WorkspaceError, monidBudget, recordMonidUsage, recordSearch, resolveCaller, resolveKey, searchLimits,
+  serviceClient, type MonidUsageRow,
 } from '../_shared/workspace.ts';
-import { BUDGET_EXCEEDED_MESSAGE, runCostUsd } from '../_shared/budget.ts';
+import { BUDGET_EXCEEDED_MESSAGE, runCostUsd, searchAllowance } from '../_shared/budget.ts';
 
 const VERSION = '2026-11-27.1-workspaces';
 
@@ -846,7 +846,7 @@ Deno.serve(async (req) => {
     action,
   };
   try {
-    return await scope.run(reqScope, () => dispatch(action, body, ctx));
+    return await scope.run(reqScope, () => dispatch(action, body, ctx, admin));
   } finally {
     // Siempre: los runs terminados cuestan aunque el request falle después.
     await recordMonidUsage(admin, ctx, reqScope.runs);
@@ -856,16 +856,19 @@ Deno.serve(async (req) => {
 type Ctx = Awaited<ReturnType<typeof resolveCaller>>;
 
 // deno-lint-ignore no-explicit-any -- body es JSON libre del cliente; cada acción valida sus campos
-async function dispatch(action: string, body: any, ctx: Ctx): Promise<Response> {
+async function dispatch(action: string, body: any, ctx: Ctx, admin: ReturnType<typeof serviceClient>): Promise<Response> {
   try {
     if (action === 'search') {
       const businessType = String(body.businessType ?? '').trim();
       const location = String(body.location ?? '').trim();
-      const limit = Math.min(Math.max(Number(body.limit) || 15, 1), MAX_MAPS_RESULTS);
+      const requested = Math.min(Math.max(Number(body.limit) || 15, 1), MAX_MAPS_RESULTS);
       if (!businessType || !location) {
         return json({ error: 'Indica tipo de negocio y ubicación' }, 400);
       }
-      const result = await searchMaps(businessType, location, limit);
+      const allow = searchAllowance(await searchLimits(admin, ctx.workspaceId), requested);
+      if (!allow.allowed) return json({ error: allow.message, code: `limit_${allow.reason}` }, 429);
+      const result = await searchMaps(businessType, location, allow.maxLeads);
+      await recordSearch(admin, ctx, 'search', result.places.length);
       return json({ places: result.places, cost: result.cost, provider: 'monid' });
     }
 
@@ -929,12 +932,16 @@ async function dispatch(action: string, body: any, ctx: Ctx): Promise<Response> 
       // Devuelve los targets SIN enriquecer; el front los enriquece en lotes.
       const text = String(body.text ?? body.prompt ?? '').trim();
       if (!text) return json({ error: 'Dime qué querés buscar (ej. "dame dentistas en Quito que sostengan el ticket")' }, 400);
-      const maxLeads = Math.min(Math.max(Number(body.maxLeads) || 8, 1), 20);
+      const requested = Math.min(Math.max(Number(body.maxLeads) || 8, 1), 20);
+      const allow = searchAllowance(await searchLimits(admin, ctx.workspaceId), requested);
+      if (!allow.allowed) return json({ error: allow.message, code: `limit_${allow.reason}` }, 429);
+      const maxLeads = allow.maxLeads;
       const intent = await parseIntent(text);
       if (!intent.city && intent.tipo === 'local') {
         return json({ error: 'No detecté una ciudad. Probá: "dame dentistas en Quito que sostengan el ticket".', intent }, 422);
       }
       const targets = await discoverTargets(intent, maxLeads);
+      await recordSearch(admin, ctx, 'orchestrate', targets.length);
       return json({ intent, targets, total: targets.length, provider: 'monid' });
     }
 

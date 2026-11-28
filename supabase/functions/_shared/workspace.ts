@@ -6,7 +6,7 @@
 // por ctx.workspaceId. Errores tipados → respuesta HTTP clara.
 // ============================================================================
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { budgetStatus, type BudgetStatus } from './budget.ts';
+import { budgetStatus, type BudgetStatus, type SearchLimits } from './budget.ts';
 
 export type SecretKind = 'llm' | 'deepgram' | 'netlify' | 'smtp' | 'monid';
 export type WorkspaceRole = 'owner' | 'admin' | 'member';
@@ -148,4 +148,27 @@ export async function isUserInWorkspace(admin: SupabaseClient, workspaceId: stri
   const { data } = await admin.from('workspace_members').select('user_id')
     .eq('workspace_id', workspaceId).eq('user_id', userId).maybeSingle();
   return !!data;
+}
+
+/** Límites anti-abuso de búsqueda del workspace (leads/día, búsquedas/hora). */
+export async function searchLimits(admin: SupabaseClient, workspaceId: string): Promise<SearchLimits> {
+  const { data, error } = await admin.rpc('monid_limits', { p_ws: workspaceId });
+  if (error) throw new Error(`No se pudieron leer los límites: ${error.message}`);
+  const r = (Array.isArray(data) ? data[0] : data) as
+    | { leads_per_day: number | null; searches_per_hour: number | null; leads_today: number; searches_last_hour: number }
+    | undefined;
+  return {
+    leadsPerDay: r?.leads_per_day ?? null,
+    searchesPerHour: r?.searches_per_hour ?? null,
+    leadsToday: Number(r?.leads_today ?? 0),
+    searchesLastHour: Number(r?.searches_last_hour ?? 0),
+  };
+}
+
+/** Registra una búsqueda que descubrió `leads` negocios. Nunca lanza. */
+export async function recordSearch(admin: SupabaseClient, ctx: CallerContext, action: string, leads: number): Promise<void> {
+  const { error } = await admin.from('monid_searches').insert({
+    workspace_id: ctx.workspaceId, user_id: ctx.userId, action, leads: Math.max(0, Math.floor(leads)),
+  });
+  if (error) console.error('[monid_searches] no se pudo registrar', ctx.workspaceId, error.message);
 }
