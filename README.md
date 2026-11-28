@@ -140,16 +140,17 @@ vive en `services/mappers.ts`.
    "nuevo". **Sin `APIFY_TOKEN` la app usa datos de demostración**, así que puedes
    probar toda la UI sin gastar en Apify.
 7. **Sales Copilot** (coach de ventas en tiempo real durante la llamada):
-   - Despliega la función y dale tu key de Anthropic (server-side):
+   - Despliega la función y dale tu key de OpenRouter (server-side) — DeepSeek
+     es el modelo por defecto:
      ```bash
      supabase functions deploy copilot
-     supabase secrets set ANTHROPIC_API_KEY=sk-ant-xxxxx
-     # Modelos (optimizados a costo): vivo + briefing + resumen → claude-haiku-4-5
-     # ($1/$5, el escalón más barato); coaching/memoria del nicho → claude-sonnet-5
-     # (corre 1 vez por llamada y escribe la memoria que alimenta las siguientes).
+     supabase secrets set OPENROUTER_API_KEY=sk-or-v1-xxxxx
+     # Modelo default: deepseek/deepseek-v4-flash-0731 (DeepSeek V4 Flash,
+     # lanzado 31 jul / 1 ago 2026). El alias "-latest" de OpenRouter NO es un
+     # ID válido; usa siempre el ID con fecha (0731).
      # Overrides sin redeploy:
-     # supabase secrets set COPILOT_MODEL=claude-sonnet-5          # subir briefing/resumen
-     # supabase secrets set COPILOT_MODEL_DEBRIEF=claude-haiku-4-5 # máximo ahorro
+     # supabase secrets set COPILOT_MODEL=deepseek/deepseek-v4-flash-0731          # briefing/resumen/debrief
+     # supabase secrets set COPILOT_MODEL_SUGGEST=deepseek/deepseek-v4-flash-0731  # sugerencias en vivo
      # Proveedor alterno (A/B testing, ej. Kimi K3 de Moonshot — OpenAI-compatible):
      # supabase secrets set COPILOT_PROVIDER=kimi KIMI_API_KEY=sk-... KIMI_MODEL=kimi-k3
      ```
@@ -166,8 +167,9 @@ vive en `services/mappers.ts`.
      `Navegador`), y si Deepgram se cae en plena llamada, sigue con Web Speech sin cortar.
    Cómo funciona: pon el celular en **altavoz** junto a la laptop; el navegador
    transcribe la llamada (Deepgram si está configurado; si no, Web Speech, **solo
-   Chrome/Edge de escritorio**) y la función consulta a Claude con el **cerebro de
-   ventas** (`src/data/playbook/`, ~14k tokens construidos con investigación profunda):
+   Chrome/Edge de escritorio**) y la función consulta a DeepSeek vía OpenRouter con
+   el **cerebro de ventas** (`src/data/playbook/`, ~14k tokens construidos con
+   investigación profunda):
    - **Metodologías operativas**: Belfort (tonalidades con instrucciones de entrega,
      looping máx. 3 vueltas, los 3 dieces), Cardone (acordar siempre, precio, second
      money, seguimiento 10X), Voss (espejo, etiquetas, calibradas, orientado al no,
@@ -204,10 +206,10 @@ vive en `services/mappers.ts`.
      se cobra EN la reunión), el tramo del sí al depósito y el anti-ghosting (regla 3-10,
      reactivación a 90 días).
    Al colgar, genera resumen → comentario en el prospecto + temperatura sugerida + tarea
-   de seguimiento. **Sin `ANTHROPIC_API_KEY` usa el playbook local** (mock), así que toda
+   de seguimiento. **Sin `OPENROUTER_API_KEY` usa el playbook local** (mock), así que toda
    la UI se prueba sin gastar en el API.
    - **El copilot aprende de tus llamadas** (⚠️ requiere re-correr `schema.sql`: tablas
-     `copilot_calls` y `copilot_memory`): al colgar, un "sales manager" (Opus) revisa la
+     `copilot_calls` y `copilot_memory`): al colgar, un "sales manager" AI revisa la
      grabación y te da **coaching** de esa llamada (qué hiciste bien, la jugada que
      faltó, qué cambiar); cada llamada queda **guardada completa** (transcript + resumen
      + stats + coaching) y es revisable en el briefing de la siguiente llamada al mismo
