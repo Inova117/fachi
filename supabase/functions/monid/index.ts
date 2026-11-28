@@ -23,18 +23,47 @@
 //   GET  /v1/wallet/balance
 //   Auth: Authorization: Bearer <MONID_API_KEY>
 //
-// Deploy:  supabase functions deploy monid --project-ref kvgrjqszmfiylqwnuhpr
+// Multi-workspace (F1): cada request resuelve su workspace. La key de Monid es
+// la de ZerionStudio salvo que el workspace guarde la suya (Vault, kind 'monid').
+// Con nuestra key rige el tope mensual del workspace (monid_budget): se valida
+// ANTES de cada run y se registra el costo real de cada run en monid_usage.
+// El LLM del orquestador usa la key LLM del workspace (la del entorno solo para
+// el workspace de plataforma); sin key → heurística.
+//
+// Deploy:  supabase functions deploy monid --no-verify-jwt --use-api
 // Secret:  supabase secrets set MONID_API_KEY=monid_live_xxx
 // ============================================================================
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { AsyncLocalStorage } from 'node:async_hooks';
+import {
+  WorkspaceError, monidBudget, recordMonidUsage, resolveCaller, resolveKey, serviceClient,
+  type MonidUsageRow,
+} from '../_shared/workspace.ts';
+import { BUDGET_EXCEEDED_MESSAGE, runCostUsd } from '../_shared/budget.ts';
 
-const VERSION = '2026-09-07.1-orchestrate';
+const VERSION = '2026-11-27.1-workspaces';
 
-const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
-const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
-const MONID_API_KEY = Deno.env.get('MONID_API_KEY') ?? '';
+// Contexto POR REQUEST (concurrencia segura dentro del mismo isolate).
+interface RequestScope {
+  apiKey: string;
+  llmKey: string;
+  /** USD que quedan del tope al empezar el request; null = sin tope. */
+  remainingUsd: number | null;
+  spentUsd: number;
+  runs: MonidUsageRow[];
+  action: string;
+}
+const scope = new AsyncLocalStorage<RequestScope>();
+
+class BudgetExceededError extends Error {
+  constructor() { super(BUDGET_EXCEEDED_MESSAGE); this.name = 'BudgetExceededError'; }
+}
+
+function currentScope(): RequestScope {
+  const s = scope.getStore();
+  if (!s) throw new Error('monid: llamada fuera de un request');
+  return s;
+}
 
 const MONID = 'https://api.monid.ai';
 // 30s de techo por run individual (no 60s): en orquestación, un run colgado se
@@ -77,15 +106,17 @@ interface MonidRun {
   cost?: { value: number; currency: string };
 }
 
-function requireKey() {
-  if (!MONID_API_KEY) throw new Error('MONID_API_KEY no configurada en la Edge Function');
+function requireKey(): string {
+  const key = currentScope().apiKey;
+  if (!key) throw new Error('La búsqueda de clientes no está configurada todavía.');
+  return key;
 }
 
 async function monidPost(path: string, body: unknown, attempt = 1): Promise<unknown> {
   const resp = await fetch(`${MONID}${path}`, {
     method: 'POST',
     headers: {
-      Authorization: `Bearer ${MONID_API_KEY}`,
+      Authorization: `Bearer ${requireKey()}`,
       'Content-Type': 'application/json',
       'X-Monid-Client': 'zerion-v2',
     },
@@ -109,7 +140,7 @@ async function monidPost(path: string, body: unknown, attempt = 1): Promise<unkn
 
 async function monidGet(path: string, attempt = 1): Promise<unknown> {
   const resp = await fetch(`${MONID}${path}`, {
-    headers: { Authorization: `Bearer ${MONID_API_KEY}` },
+    headers: { Authorization: `Bearer ${requireKey()}` },
   });
   if (resp.status === 429 && attempt < 4) {
     await new Promise((r) => setTimeout(r, 1000 * 2 ** (attempt - 1)));
@@ -121,6 +152,10 @@ async function monidGet(path: string, attempt = 1): Promise<unknown> {
 /** Fire + poll hasta COMPLETED (o terminal). */
 async function monidRun(input: MonidRunInput): Promise<MonidRun> {
   requireKey();
+  // Tope mensual: se corta ANTES de gastar. Puede pasarse como mucho por el
+  // costo de un run (el costo real solo se conoce al terminar).
+  const sc = currentScope();
+  if (sc.remainingUsd !== null && sc.spentUsd >= sc.remainingUsd) throw new BudgetExceededError();
   const req: Record<string, unknown> = { provider: input.provider, endpoint: input.endpoint };
   if (Object.keys(input.input).length) req.input = input.input;
 
@@ -131,6 +166,12 @@ async function monidRun(input: MonidRunInput): Promise<MonidRun> {
   const deadline = Date.now() + RUN_TIMEOUT_MS;
   while (Date.now() < deadline) {
     const run = (await monidGet(`/v1/runs/${encodeURIComponent(runId)}`)) as MonidRun;
+    const terminal = run.status === 'COMPLETED' || run.status === 'FAILED' || run.status === 'BLOCKED';
+    if (terminal) {
+      const costUsd = runCostUsd(run.cost);
+      sc.spentUsd += costUsd;
+      sc.runs.push({ action: sc.action, provider: input.provider, endpoint: input.endpoint, runId, costUsd });
+    }
     if (run.status === 'COMPLETED') return run;
     if (run.status === 'FAILED' || run.status === 'BLOCKED') {
       throw new Error(`Run Monid ${run.status}`);
@@ -474,7 +515,6 @@ function companySlugFrom(domain?: string, linkedinUrl?: string): string | null {
 // ============================================================================
 
 const OR_MODEL = Deno.env.get('ORCHESTRATE_MODEL') ?? 'deepseek/deepseek-v4-flash-0731';
-const OPENROUTER_API_KEY = Deno.env.get('OPENROUTER_API_KEY') ?? '';
 const OPENROUTER_BASE_URL = (Deno.env.get('OPENROUTER_BASE_URL') ?? 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
 
 /** Parseo de intención → { niche, city, objetivo, tipo }. LLM SOLO hace esto. */
@@ -530,11 +570,13 @@ function fallbackIntent(text: string): Intent {
 
 async function parseIntent(text: string): Promise<Intent> {
   // Sin LLM → heurística pura.
-  if (!OPENROUTER_API_KEY) return fallbackIntent(text);
+  // Key LLM del workspace (o la de plataforma); sin key → heurística pura.
+  const llmKey = currentScope().llmKey;
+  if (!llmKey) return fallbackIntent(text);
   try {
     const resp = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
       method: 'POST',
-      headers: { Authorization: `Bearer ${OPENROUTER_API_KEY}`, 'Content-Type': 'application/json' },
+      headers: { Authorization: `Bearer ${llmKey}`, 'Content-Type': 'application/json' },
       signal: AbortSignal.timeout(20_000),
       body: JSON.stringify({
         model: OR_MODEL,
@@ -763,27 +805,58 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return json({ ok: true });
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
 
-  const authHeader = req.headers.get('Authorization') ?? '';
-  const asCaller = createClient(SUPABASE_URL, ANON_KEY, {
-    global: { headers: { Authorization: authHeader } },
-  });
-  const { data: auth, error: authErr } = await asCaller.auth.getUser();
-  if (authErr || !auth?.user) {
-    return json({ error: 'No autenticado — vuelve a iniciar sesión' }, 401);
+  const admin = serviceClient();
+  let ctx: Ctx;
+  try {
+    ctx = await resolveCaller(req, admin);
+  } catch (e) {
+    if (e instanceof WorkspaceError) return json({ error: e.message, code: e.code }, e.status);
+    return json({ error: 'No se pudo validar tu sesión' }, 500);
   }
 
-  const admin = createClient(SUPABASE_URL, SERVICE_ROLE);
-  const { data: caller } = await admin
-    .from('profiles')
-    .select('id, role, active')
-    .eq('id', auth.user.id)
-    .maybeSingle();
-  if (!caller) return json({ error: 'Tu usuario no tiene perfil en el CRM (tabla profiles).' }, 403);
-  if (caller.active === false) return json({ error: 'Tu cuenta está inactiva' }, 403);
-
   const body = await req.json().catch(() => ({}));
-  const action = body.action;
+  const action = String(body.action ?? '');
 
+  // Keys efectivas: propias del workspace o (solo plataforma) las nuestras.
+  let monidKey: Awaited<ReturnType<typeof resolveKey>>;
+  let llm: Awaited<ReturnType<typeof resolveKey>>;
+  let budget: Awaited<ReturnType<typeof monidBudget>>;
+  try {
+    [monidKey, llm] = await Promise.all([
+      resolveKey(admin, ctx, 'monid', 'MONID_API_KEY'),
+      resolveKey(admin, ctx, 'llm', 'OPENROUTER_API_KEY'),
+    ]);
+    // Un cliente sin key propia usa la de ZerionStudio (decisión 3) con su tope.
+    if (!monidKey.key) monidKey = { key: Deno.env.get('MONID_API_KEY') ?? '', source: 'platform' };
+    budget = await monidBudget(admin, ctx.workspaceId, monidKey.source === 'workspace');
+  } catch (e) {
+    console.error('[monid] contexto', ctx.workspaceId, String(e));
+    return json({ error: 'No se pudo preparar la búsqueda. Intenta de nuevo.' }, 500);
+  }
+  if (action !== 'balance' && !budget.allowed) {
+    return json({ error: BUDGET_EXCEEDED_MESSAGE, code: 'budget_exceeded' }, 402);
+  }
+
+  const reqScope: RequestScope = {
+    apiKey: monidKey.key ?? '',
+    llmKey: llm.key ?? '',
+    remainingUsd: budget.remainingUsd,
+    spentUsd: 0,
+    runs: [],
+    action,
+  };
+  try {
+    return await scope.run(reqScope, () => dispatch(action, body, ctx));
+  } finally {
+    // Siempre: los runs terminados cuestan aunque el request falle después.
+    await recordMonidUsage(admin, ctx, reqScope.runs);
+  }
+});
+
+type Ctx = Awaited<ReturnType<typeof resolveCaller>>;
+
+// deno-lint-ignore no-explicit-any -- body es JSON libre del cliente; cada acción valida sus campos
+async function dispatch(action: string, body: any, ctx: Ctx): Promise<Response> {
   try {
     if (action === 'search') {
       const businessType = String(body.businessType ?? '').trim();
@@ -845,9 +918,8 @@ Deno.serve(async (req) => {
     }
 
     if (action === 'balance') {
-      // Saldo de la wallet Monid de ZerionStudio: no se expone a usuarios del
-      // producto. F1: pasa a super-admin de plataforma + uso por workspace.
-      if (caller.role !== 'admin') return json({ error: 'Solo administradores' }, 403);
+      // Saldo de la wallet de ZerionStudio: solo super-admins de plataforma.
+      if (!ctx.isPlatformAdmin) return json({ error: 'Solo administradores de la plataforma' }, 403);
       requireKey();
       return json(await monidGet('/v1/wallet/balance'));
     }
@@ -885,6 +957,8 @@ Deno.serve(async (req) => {
 
     return json({ error: `Acción desconocida: ${action}` }, 400);
   } catch (e) {
-    return json({ error: String(e) }, 502);
+    if (e instanceof BudgetExceededError) return json({ error: e.message, code: 'budget_exceeded' }, 402);
+    console.error('[monid]', action, ctx.workspaceId, String(e));
+    return json({ error: String(e instanceof Error ? e.message : e) }, 502);
   }
-});
+}
