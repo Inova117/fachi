@@ -44,7 +44,7 @@ export function LoginPage() {
   return (
     <div className="grid min-h-full bg-surface-100 lg:grid-cols-[1.05fr_1fr]">
       <div className="relative hidden flex-col justify-between overflow-hidden bg-brand-900 p-12 text-white lg:flex">
-        <p className="font-display text-2xl font-extrabold tracking-tight">Zerion</p>
+        <p className="font-display text-3xl font-extrabold tracking-tight">fachi<span className="text-signal-400">.</span></p>
         <div className="max-w-lg">
           <h2 className="font-display text-[52px] font-extrabold leading-[1.02] tracking-tight">
             Hazle la web antes de hablarle.
@@ -64,7 +64,7 @@ export function LoginPage() {
       <div className="flex items-center justify-center px-6 py-12">
         <div className="w-full max-w-sm">
           <div className="mb-10 lg:hidden">
-            <p className="font-display text-2xl font-extrabold tracking-tight text-brand-900">Zerion</p>
+            <p className="font-display text-3xl font-extrabold tracking-tight text-brand-900">fachi<span className="text-signal-400">.</span></p>
             <p className="mt-3 font-display text-3xl font-extrabold leading-tight tracking-tight text-surface-900">Hazle la web antes de hablarle.</p>
           </div>
           <h1 className="display text-2xl">Entra a tu cuenta</h1>

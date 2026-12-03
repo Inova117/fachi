@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { User } from '../types';
 import { authService } from '../services/authService';
+import { setSellerCompany } from '../lib/scriptUtils';
 import { ensureSeeded } from '../services/db';
 import { USE_SUPABASE } from '../lib/supabaseClient';
 import { setActiveLocale } from '../lib/locale';
@@ -26,6 +27,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // corren después del render de los hijos.
   const setUser = (u: User | null) => {
     setActiveLocale(u?.workspace?.country, u?.workspace?.currency);
+    setSellerCompany(u?.workspace?.name);
     setUserState(u);
   };
 

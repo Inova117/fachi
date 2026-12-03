@@ -1,5 +1,5 @@
 // ============================================================================
-// Zerion CRM — Domain types
+// Fachi — Domain types
 // These map 1:1 to the Supabase tables described in README.md / supabase/schema.sql
 // ============================================================================
 

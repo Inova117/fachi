@@ -41,7 +41,8 @@ export function saludoNombre(full?: string): string {
 
 /** Resuelve las variables del prospecto en el texto del guion (sin LLM):
  *  [SALUDO]   → "Doña Marta" / "Don Juan" / "Buenas"
- *  [NOMBRE]   → "Marta, de ZerionStudio" / "de ZerionStudio" (auto-presentación)
+ *  [NOMBRE]   → "Marta, de <tu negocio>" / "de <tu negocio>" (auto-presentación;
+ *               <tu negocio> = nombre del espacio del vendedor, ver setSellerCompany)
  *  [rubro]    → industria en minúscula / "negocios como el suyo"
  *  [CIUDAD]   → ciudad / "su zona"
  *  [EMPRESA]  → nombre del negocio / "su negocio"
@@ -49,6 +50,22 @@ export function saludoNombre(full?: string): string {
  *  [RATING]   → "4.6 estrellas" / "excelente calificación"
  *  [SOCIALES] → "hasta Instagram" / "redes sociales"
  *  Cada variable tiene un fallback que suena natural hablado. */
+let sellerCompany: string | null = null;
+
+/** Nombre con el que se presenta el vendedor en los guiones: el de SU espacio
+ *  de trabajo (lo fija AuthContext al iniciar sesión). Nunca el de otro cliente. */
+export function setSellerCompany(name: string | null | undefined): void {
+  sellerCompany = name?.trim() || null;
+}
+export function getSellerCompany(): string | null {
+  return sellerCompany;
+}
+
+function presentacion(nombre: string): string {
+  if (sellerCompany) return nombre ? `${nombre}, de ${sellerCompany}` : `de ${sellerCompany}`;
+  return nombre || 'yo';
+}
+
 export function fillLeadVars(text: string, lead?: ScriptLeadVars | null): string {
   const saludo = saludoNombre(lead?.contactName);
   const nombre = firstName(lead?.contactName ?? '');
@@ -64,7 +81,7 @@ export function fillLeadVars(text: string, lead?: ScriptLeadVars | null): string
   const sociales = firstSocial(lead?.enrichment?.socials);
   return text
     .replaceAll('[SALUDO]', saludo)
-    .replaceAll('[NOMBRE]', nombre ? `${nombre}, de ZerionStudio` : 'de ZerionStudio')
+    .replaceAll('[NOMBRE]', presentacion(nombre))
     .replaceAll('[rubro]', rubro)
     .replaceAll('[CIUDAD]', ciudad)
     .replaceAll('[EMPRESA]', empresa)

@@ -16,6 +16,7 @@ import { detectObjection } from '../data/salesPlaybook';
 import { aperturaGuionMock } from '../data/playbook/aperturaSpec';
 import { settingsForPrompt, getCopilotSettings, fillPrecios } from '../lib/copilotSettings';
 import { surveyLabel } from '../data/callSurvey';
+import { getSellerCompany } from '../lib/scriptUtils';
 
 export interface SuggestArgs {
   lead: Lead;
@@ -340,7 +341,7 @@ async function mockDebrief(args: DebriefArgs): Promise<CallDebrief> {
   ].join('\n');
   const nueva = `- ${new Date().toLocaleDateString()}: la objeción más frecuente sigue siendo el precio; ancla primero la pérdida mensual.`;
   const lessons = `${args.memory}\n${nueva}`.trim().slice(-3500);
-  const whatsapp = `Hola, le llamé hace un momento de ZerionStudio — disculpe si le agarré ocupado. Solo le dejo esto: tenemos una muestra de cómo quedaría la página de ${args.lead.company}, gratis y sin compromiso, para que la vea cuando tenga un minuto. Si no le interesa, no le vuelvo a escribir. Saludos 🙌`;
+  const whatsapp = `Hola, le llamé hace un momento${getSellerCompany() ? ` de ${getSellerCompany()}` : ''} — disculpe si le agarré ocupado. Solo le dejo esto: tenemos una muestra de cómo quedaría la página de ${args.lead.company}, gratis y sin compromiso, para que la vea cuando tenga un minuto. Si no le interesa, no le vuelvo a escribir. Saludos 🙌`;
   return { coaching, lessons, whatsapp };
 }
 

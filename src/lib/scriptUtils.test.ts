@@ -1,8 +1,8 @@
 // ============================================================================
 // Tests del divisor de pasos del guion por prospecto (Sales Copilot).
 // ============================================================================
-import { describe, expect, it } from 'vitest';
-import { splitScriptSteps, saludoNombre, fillLeadVars } from './scriptUtils';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { splitScriptSteps, saludoNombre, fillLeadVars, setSellerCompany } from './scriptUtils';
 
 describe('splitScriptSteps', () => {
   it('texto vacío o solo espacios → []', () => {
@@ -59,6 +59,8 @@ describe('saludoNombre', () => {
 });
 
 describe('fillLeadVars', () => {
+  beforeEach(() => setSellerCompany('ZerionStudio'));
+  afterEach(() => setSellerCompany(null));
   const lead = {
     company: 'Cafetería Aroma',
     contactName: 'Marta Ruiz',
@@ -82,6 +84,13 @@ describe('fillLeadVars', () => {
     expect(fillLeadVars('buscan [rubro] en Google — en [CIUDAD], [EMPRESA]', {})).toBe(
       'buscan negocios como el suyo en Google — en su zona, su negocio'
     );
+  });
+
+  it('cada vendedor se presenta con el nombre de SU espacio', () => {
+    setSellerCompany('Webs Andinas');
+    expect(fillLeadVars('Soy [NOMBRE].', lead)).toBe('Soy Marta, de Webs Andinas.');
+    setSellerCompany(null);
+    expect(fillLeadVars('Soy [NOMBRE].', null)).toBe('Soy yo.');
   });
 
   it('deja intacto el texto sin variables', () => {

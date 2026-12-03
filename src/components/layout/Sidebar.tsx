@@ -72,7 +72,7 @@ export function Sidebar({ open, onClose }: { open: boolean; onClose: () => void 
       >
         <div className="flex items-center justify-between px-5 pb-6 pt-6">
           <div className="min-w-0">
-            <p className="font-display text-[22px] font-extrabold leading-none tracking-tight">Zerion</p>
+            <p className="font-display text-[26px] font-extrabold leading-none tracking-tight">fachi<span className="text-signal-400">.</span></p>
             <p className="mt-1 truncate text-xs text-brand-100/60">{user?.workspace?.name ?? 'Tu espacio'}</p>
           </div>
           <button className="rounded-lg p-1.5 text-brand-100/70 hover:bg-white/10 lg:hidden" onClick={onClose} aria-label="Cerrar menú">

@@ -1,4 +1,4 @@
-# Netlify configuration for Zerion CRM (Vite SPA)
+# Netlify configuration for Fachi (Vite SPA)
 [build]
   command = "npm run build"
   publish = "dist"
