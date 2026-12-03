@@ -24,11 +24,15 @@ export interface SiteData {
   hours?: Array<SiteHours[] | null> | null;
   mapsUrl?: string | null;
   profileUrl?: string | null;
+  /** Presencia web actual (no se pinta; elige el mensaje de WhatsApp). */
+  webStatus?: 'own' | 'profile' | 'none' | null;
 }
 
 export interface RenderOptions {
   /** Fuerza un nicho (por key); si no, se deduce de la categoría. */
   nicheKey?: string;
+  /** Página de vista previa (link enviado al dueño): franja superior + noindex. */
+  preview?: boolean;
 }
 
 const DAY_NAMES = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
@@ -178,6 +182,11 @@ export function renderSite(data: SiteData, opts: RenderOptions = {}): { html: st
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(name)} · ${esc(category)} en ${esc(city)}</title>
 <meta name="description" content="${t(niche.heroText)}">
+${opts.preview ? '<meta name="robots" content="noindex, nofollow">' : ''}
+<meta property="og:type" content="website">
+<meta property="og:title" content="${esc(name)} · ${esc(category)} en ${esc(city)}">
+<meta property="og:description" content="${t(niche.heroTitle)}. ${t(niche.heroText)}">
+${image ? `<meta property="og:image" content="${esc(image)}">` : ''}
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
@@ -255,6 +264,7 @@ h2{font-size:clamp(28px,3.6vw,40px);line-height:1.15;letter-spacing:-.02em;font-
 .final .ctas{justify-content:center;margin:0}
 footer{padding:48px 0;color:var(--mut);font-size:14px}
 .foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px}
+.pv-bar{background:var(--ink);color:#fff;text-align:center;font-size:13px;padding:8px 16px}
 .wa-float{position:fixed;right:20px;bottom:20px;z-index:30;width:58px;height:58px;border-radius:50%;background:#25d366;color:#fff;display:grid;place-items:center;box-shadow:0 12px 30px -8px rgba(37,211,102,.7)}
 @media (max-width:900px){
   .hero{padding:40px 0 56px}.hero-grid,.about-grid,.visit{grid-template-columns:1fr;gap:32px}
@@ -265,6 +275,7 @@ footer{padding:48px 0;color:var(--mut);font-size:14px}
 </style>
 </head>
 <body>
+${opts.preview ? `<div class="pv-bar">Vista previa de la nueva página web de <strong>${esc(name)}</strong></div>` : ''}
 <header><div class="wrap nav">
   <a class="brand" href="#inicio"><span class="brand-mark">${esc(initials(name))}</span><span>${esc(name)}</span></a>
   <nav class="nav-links"><a href="#servicios">Servicios</a><a href="#nosotros">Nosotros</a><a href="#visitanos">Visítanos</a></nav>

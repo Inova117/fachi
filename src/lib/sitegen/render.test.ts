@@ -50,6 +50,13 @@ describe('renderSite', () => {
     expect(html).toContain('hero-mono');
     expect(html).toContain('Ferretería Don Pepe');
   });
+  it('modo vista previa: franja, noindex y tarjeta de WhatsApp (og)', () => {
+    const { html } = renderSite(base, { preview: true });
+    expect(html).toContain('class="pv-bar"');
+    expect(html).toContain('<meta name="robots" content="noindex, nofollow">');
+    expect(html).toContain('<meta property="og:image" content="https://lh3.googleusercontent.com/x=w408">');
+    expect(renderSite(base).html).not.toContain('noindex');
+  });
   it('nicho forzado', () => {
     expect(renderSite(base, { nicheKey: 'salud' }).niche.key).toBe('salud');
   });

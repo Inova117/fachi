@@ -10,6 +10,14 @@
 [functions]
   directory = "netlify/functions"
 
+# Vistas previas de webs para negocios (/w/<slug>) → función que arma la web.
+# Va ANTES del fallback del SPA.
+[[redirects]]
+  from = "/w/:slug"
+  to = "/.netlify/functions/w?slug=:slug"
+  status = 200
+  force = true
+
 # Single-Page-App fallback: every route is served by index.html so that
 # client-side routes (/leads, /tareas, /equipo) work on direct load & refresh.
 [[redirects]]
