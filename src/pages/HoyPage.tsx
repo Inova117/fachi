@@ -246,7 +246,7 @@ export function HoyPage() {
         <EmptyState
           icon={<SunMedium className="h-10 w-10" />}
           title="Nada pendiente 🎉"
-          description="Sin seguimientos ni llamadas en cola. Ve al Lead Finder a por más prospectos."
+          description="No hay seguimientos ni llamadas pendientes. Busca negocios nuevos para seguir vendiendo."
         />
       ) : (
         <div className="space-y-8">
