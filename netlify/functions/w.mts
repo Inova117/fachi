@@ -9,9 +9,16 @@
 // arma WhatsApp al pegar el link) ni el vendedor (abre con ?p=1). El visitante
 // se guarda como hash (sin IP) y se deduplica cada 30 min en la base.
 //
+// "Quiero esta web": el formulario (HTML puro) hace POST a la misma URL; se
+// registra con site_preview_request (valida y frena spam en la base) y se
+// redirige con 303 a ?pedido=ok|invalido|limite (recargar no reenvía).
+//
 // Env (Netlify): SUPABASE_URL y SUPABASE_ANON_KEY (o VITE_SUPABASE_*).
 // ============================================================================
-import { renderSite, type SiteData } from '../../src/lib/sitegen/render';
+import { renderSite, type SiteData, type SiteOffer } from '../../src/lib/sitegen/render';
+
+const STATES: Record<string, 'ok' | 'invalid' | 'limited'> = { ok: 'ok', invalido: 'invalid', limite: 'limited' };
+const STATE_PARAM: Record<string, string> = { ok: 'ok', invalid: 'invalido', limited: 'limite', not_found: 'invalido' };
 
 const BOT_UA = /bot|crawl|spider|slurp|preview|facebookexternalhit|facebot|whatsapp|telegram|slack|discord|skype|linkedin|pinterest|embedly|curl|wget|python|node-fetch|axios|go-http|java\/|headless|lighthouse|pagespeed/i;
 
@@ -22,7 +29,7 @@ const CSP = [
   "font-src https://fonts.gstatic.com",
   "frame-src https://maps.google.com https://www.google.com",
   "base-uri 'none'",
-  "form-action 'none'",
+  "form-action 'self'",
   "frame-ancestors 'self'",
 ].join('; ');
 
@@ -62,16 +69,48 @@ export default async (req: Request, context?: { ip?: string }): Promise<Response
 
   const ua = req.headers.get('user-agent') ?? '';
   const ip = context?.ip ?? req.headers.get('x-nf-client-connection-ip') ?? req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() ?? '';
-  const count = !BOT_UA.test(ua) && ua.length > 0 && !url.searchParams.has('p') && req.method === 'GET';
+  const visitor = await visitorHash(ip, ua);
+  const rpc = (fn: string, body: unknown) => fetch(`${SUPABASE_URL}/rest/v1/rpc/${fn}`, {
+    method: 'POST',
+    headers: { apikey: ANON, Authorization: `Bearer ${ANON}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(8000),
+  });
 
-  let row: { data: SiteData; niche_key: string | null; business_name: string } | undefined;
-  try {
-    const resp = await fetch(`${SUPABASE_URL}/rest/v1/rpc/site_preview_open`, {
-      method: 'POST',
-      headers: { apikey: ANON, Authorization: `Bearer ${ANON}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ p_slug: slug, p_visitor: await visitorHash(ip, ua), p_count: count }),
-      signal: AbortSignal.timeout(8000),
+  // --- "Quiero esta web" (POST del formulario) ---------------------------------
+  if (req.method === 'POST') {
+    const back = (state: string) => new Response(null, {
+      status: 303,
+      headers: { Location: `/w/${slug}?pedido=${state}#quiero`, 'Cache-Control': 'no-store' },
     });
+    const raw = (await req.text().catch(() => '')).slice(0, 4000);
+    const form = new URLSearchParams(raw);
+    // Honeypot: un humano no ve ese campo. Al bot se le responde "ok" sin guardar.
+    if ((form.get('empresa') ?? '').trim()) return back('ok');
+    try {
+      const resp = await rpc('site_preview_request', {
+        p_slug: slug,
+        p_name: (form.get('nombre') ?? '').slice(0, 120),
+        p_phone: (form.get('telefono') ?? '').slice(0, 40),
+        p_message: (form.get('mensaje') ?? '').slice(0, 600),
+        p_visitor: visitor,
+      });
+      if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+      const code = String(await resp.json());
+      return back(STATE_PARAM[code] ?? 'invalido');
+    } catch (e) {
+      console.error('[w] no se pudo registrar la solicitud', slug, String(e));
+      return page(503, '<!doctype html><meta charset="utf-8"><p>No pudimos enviar tu solicitud. Intenta de nuevo en unos segundos.</p>');
+    }
+  }
+  if (req.method !== 'GET' && req.method !== 'HEAD') return page(405, '<!doctype html><meta charset="utf-8"><p>Método no permitido.</p>');
+
+  const requestState = STATES[url.searchParams.get('pedido') ?? ''] ?? null;
+  const count = !BOT_UA.test(ua) && ua.length > 0 && !url.searchParams.has('p') && !requestState && req.method === 'GET';
+
+  let row: { data: SiteData; niche_key: string | null; business_name: string; offer: SiteOffer | null } | undefined;
+  try {
+    const resp = await rpc('site_preview_open', { p_slug: slug, p_visitor: visitor, p_count: count });
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     row = ((await resp.json()) as typeof row[])[0];
   } catch (e) {
@@ -80,6 +119,12 @@ export default async (req: Request, context?: { ip?: string }): Promise<Response
   }
   if (!row) return notFound();
 
-  const { html } = renderSite({ ...row.data, name: row.business_name }, { nicheKey: row.niche_key ?? undefined, preview: true });
+  const { html } = renderSite({ ...row.data, name: row.business_name }, {
+    nicheKey: row.niche_key ?? undefined,
+    preview: true,
+    offer: row.offer,
+    formAction: `/w/${slug}`,
+    requestState,
+  });
   return page(200, html);
 };

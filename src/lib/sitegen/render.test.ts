@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { pickNiche } from './niches';
-import { displayName, phoneDigits, renderSite, safeUrl } from './render';
+import { displayName, formatMoney, phoneDigits, renderSite, safePaymentUrl, safeUrl } from './render';
 
 const base = {
   name: 'Dental Artex Dentista en Guadalajara zona joyas del nilo',
@@ -82,6 +82,29 @@ describe('renderSite', () => {
     expect(html).toContain('Brackets y alineadores');
     expect(html).not.toContain('Lo que dicen nuestros clientes');
   });
+  it('vista previa con oferta: precio, hosting anual, pago https y formulario', () => {
+    const { html } = renderSite(base, {
+      preview: true, formAction: '/w/dr-x-abc',
+      offer: { priceOnce: 250, hostingYearly: 60, currency: 'USD', paymentUrl: 'https://mpago.la/x', sellerName: 'Martín' },
+    });
+    expect(html).toContain('<a href="#quiero">Quiero esta web →</a>');
+    expect(html).toContain('action="/w/dr-x-abc"');
+    expect(html).toContain('name="empresa"'); // honeypot
+    expect(html).toMatch(/US\$\s?250|USD\s?250/);
+    expect(html).toContain('al año de hosting');
+    expect(html).toContain('href="https://mpago.la/x"');
+    expect(html).toContain('Martín te contactará');
+  });
+  it('link de pago no https no se muestra; sin precio no hay bloque de precio', () => {
+    const { html } = renderSite(base, { preview: true, formAction: '/w/x', offer: { priceOnce: 100, paymentUrl: 'http://pago.com' } });
+    expect(html).not.toContain('http://pago.com');
+    expect(renderSite(base, { preview: true, formAction: '/w/x', offer: null }).html).not.toContain('class="price"');
+  });
+  it('estados del formulario y sin formulario fuera de la vista previa', () => {
+    expect(renderSite(base, { preview: true, formAction: '/w/x', requestState: 'ok' }).html).toContain('Recibimos tu solicitud');
+    expect(renderSite(base, { preview: true, formAction: '/w/x', requestState: 'invalid' }).html).toContain('Revisa tu nombre');
+    expect(renderSite(base, { formAction: '/w/x' }).html).not.toContain('id="quiero"');
+  });
   it('nicho forzado', () => {
     expect(renderSite(base, { nicheKey: 'salud' }).niche.key).toBe('salud');
   });
@@ -96,6 +119,13 @@ describe('helpers', () => {
     expect(displayName('Dra. Manuela Castillo · Cirujano Maxilofacial', 'Quito')).toBe('Dra. Manuela Castillo');
     expect(displayName('Bastianelli Dental - Dentista Quito', 'Quito')).toBe('Bastianelli Dental');
     expect(displayName('Mecanico a domicilio Medellín', 'Medellín')).toBe('Mecanico a domicilio Medellín');
+  });
+  it('formatMoney y safePaymentUrl', () => {
+    expect(formatMoney(0, 'USD')).toBeNull();
+    expect(formatMoney(4500, 'MXN')).toMatch(/4[.,\s]?500/);
+    expect(safePaymentUrl('https://paypal.me/x')).toBe('https://paypal.me/x');
+    expect(safePaymentUrl('javascript:alert(1)')).toBeNull();
+    expect(safePaymentUrl('http://x.com')).toBeNull();
   });
   it('phoneDigits y safeUrl', () => {
     expect(phoneDigits('+593 99 123 4567')).toBe('593991234567');

@@ -44,6 +44,68 @@ export interface RenderOptions {
   nicheKey?: string;
   /** Página de vista previa (link enviado al dueño): franja superior + noindex. */
   preview?: boolean;
+  /** Oferta del vendedor (solo en vista previa): precio, hosting anual y su link de cobro. */
+  offer?: SiteOffer | null;
+  /** URL a la que el formulario "Quiero esta web" hace POST (solo en vista previa). */
+  formAction?: string | null;
+  /** Resultado del último envío del formulario (PRG: ?pedido=ok|invalido|limite). */
+  requestState?: 'ok' | 'invalid' | 'limited' | null;
+}
+
+export interface SiteOffer {
+  priceOnce?: number | null;
+  hostingYearly?: number | null;
+  currency?: string | null;
+  paymentUrl?: string | null;
+  paymentNote?: string | null;
+  sellerName?: string | null;
+}
+
+/** "USD 250" con el formato del país; null si no hay monto. */
+export function formatMoney(amount: number | null | undefined, currency: string | null | undefined): string | null {
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) return null;
+  const cur = /^[A-Z]{3}$/.test(String(currency ?? '')) ? String(currency) : 'USD';
+  try {
+    return new Intl.NumberFormat('es-419', { style: 'currency', currency: cur, maximumFractionDigits: 0 }).format(amount);
+  } catch {
+    return `${cur} ${Math.round(amount)}`;
+  }
+}
+
+/** Link de pago: solo https (MercadoPago, PayPal, banco…); nada de javascript: ni http. */
+export function safePaymentUrl(v: unknown): string | null {
+  const u = safeUrl(v);
+  return u && u.startsWith('https://') ? u : null;
+}
+
+function offerSection(name: string, offer: SiteOffer | null | undefined, formAction: string | null | undefined, state: RenderOptions['requestState']): string {
+  if (!formAction) return '';
+  const once = formatMoney(offer?.priceOnce, offer?.currency);
+  const yearly = formatMoney(offer?.hostingYearly, offer?.currency);
+  const pay = safePaymentUrl(offer?.paymentUrl);
+  const seller = (offer?.sellerName ?? '').trim();
+  const priceBlock = once
+    ? `<div class="price"><div class="price-main">${esc(once)}</div><p>pago único por tu página web${yearly ? `<br>+ ${esc(yearly)} al año de hosting, dominio y mantenimiento` : ''}</p>${
+        pay ? `<a class="btn btn-primary" href="${esc(pay)}" target="_blank" rel="noopener nofollow">Pagar y activar mi web</a>${offer?.paymentNote ? `<p class="small">${esc(offer.paymentNote)}</p>` : ''}` : ''
+      }</div>`
+    : '';
+  const body = state === 'ok'
+    ? `<div class="req-ok"><h3>¡Listo! Recibimos tu solicitud</h3><p>${seller ? esc(seller) : 'Quien preparó esta web'} te va a contactar muy pronto para dejarla funcionando.</p></div>`
+    : state === 'limited'
+      ? `<div class="req-ok"><h3>Ya tenemos tu solicitud</h3><p>Te contactaremos pronto. No hace falta enviarla otra vez.</p></div>`
+      : `<form class="req" method="post" action="${esc(formAction)}">
+      ${state === 'invalid' ? '<p class="req-err">Revisa tu nombre y tu teléfono, por favor.</p>' : ''}
+      <label>Tu nombre<input name="nombre" required minlength="2" maxlength="80" autocomplete="name"></label>
+      <label>Tu teléfono o WhatsApp<input name="telefono" required inputmode="tel" pattern="[+0-9 ()-]{7,24}" maxlength="24" autocomplete="tel"></label>
+      <label>¿Algo que quieras cambiar? <span>(opcional)</span><textarea name="mensaje" maxlength="500" rows="3"></textarea></label>
+      <div class="hp" aria-hidden="true"><label>Empresa<input name="empresa" tabindex="-1" autocomplete="off"></label></div>
+      <button class="btn btn-primary" type="submit">Quiero esta web</button>
+      <p class="small">${seller ? `${esc(seller)} te contactará` : 'Te contactaremos'} para dejarla lista. Sin compromiso.</p>
+    </form>`;
+  return `<section id="quiero" class="offer"><div class="wrap offer-grid">
+  <div><p class="kicker">Tu nueva web</p><h2>¿Te gusta? Puede ser la web de ${esc(name)} esta misma semana</h2>${priceBlock}</div>
+  ${body}
+</div></section>`;
 }
 
 const DAY_NAMES = ['Lunes', 'Martes', 'Miércoles', 'Jueves', 'Viernes', 'Sábado', 'Domingo'];
@@ -307,17 +369,34 @@ h2{font-size:clamp(28px,3.6vw,40px);line-height:1.15;letter-spacing:-.02em;font-
 footer{padding:48px 0;color:var(--mut);font-size:14px}
 .foot{display:flex;flex-wrap:wrap;justify-content:space-between;gap:16px}
 .pv-bar{background:var(--ink);color:#fff;text-align:center;font-size:13px;padding:8px 16px}
+.pv-bar a{color:#fff;font-weight:700;text-decoration:underline;margin-left:8px;white-space:nowrap}
+.offer{background:var(--soft)}
+.offer-grid{display:grid;grid-template-columns:1fr 1fr;gap:48px;align-items:start}
+.price{margin-top:24px;background:#fff;border-radius:20px;padding:28px;box-shadow:0 20px 50px -30px rgba(15,23,42,.35)}
+.price-main{font-size:44px;font-weight:800;color:var(--p);letter-spacing:-.02em;line-height:1}
+.price p{color:var(--mut);margin:10px 0 18px}
+.small{font-size:13px;color:var(--mut);margin-top:10px}
+.req{background:#fff;border-radius:20px;padding:28px;display:grid;gap:14px;box-shadow:0 20px 50px -30px rgba(15,23,42,.35)}
+.req label{display:grid;gap:6px;font-size:14px;font-weight:600}
+.req label span{font-weight:400;color:var(--mut)}
+.req input,.req textarea{font:inherit;font-weight:400;border:1.5px solid var(--line);border-radius:12px;padding:12px 14px;width:100%}
+.req input:focus,.req textarea:focus{outline:none;border-color:var(--p)}
+.req .btn{width:100%;border:0;cursor:pointer}
+.req-err{color:#b91c1c;font-weight:600;font-size:14px}
+.req-ok{background:#fff;border-radius:20px;padding:32px;text-align:center}
+.req-ok h3{font-size:22px;margin-bottom:8px;color:var(--p)}
+.hp{position:absolute;left:-9999px;width:1px;height:1px;overflow:hidden}
 .wa-float{position:fixed;right:20px;bottom:20px;z-index:30;width:58px;height:58px;border-radius:50%;background:#25d366;color:#fff;display:grid;place-items:center;box-shadow:0 12px 30px -8px rgba(37,211,102,.7)}
 @media (max-width:900px){
   .hero{padding:40px 0 56px}.hero-grid,.about-grid,.visit{grid-template-columns:1fr;gap:32px}
   .hero-img{order:-1;aspect-ratio:16/10;border-radius:20px}.grid{grid-template-columns:1fr 1fr}
-  .nav-links{display:none}.rv-grid{grid-template-columns:1fr}.strip ul{grid-template-columns:1fr}section{padding:64px 0}
+  .nav-links{display:none}.rv-grid{grid-template-columns:1fr}.offer-grid{grid-template-columns:1fr;gap:24px}.strip ul{grid-template-columns:1fr}section{padding:64px 0}
 }
 @media (max-width:560px){.grid{grid-template-columns:1fr;gap:12px}.card{display:grid;grid-template-columns:40px 1fr;column-gap:14px;padding:18px}.card-ico{grid-row:span 2;margin:0}.card h3{font-size:16px;margin:0 0 2px}.card p{font-size:14px}.lead{font-size:16px}.ctas .btn{flex:1}.nav .btn-sm{display:none}.final{margin:0 12px;padding:48px 20px}}
 </style>
 </head>
 <body>
-${opts.preview ? `<div class="pv-bar">Vista previa de la nueva página web de <strong>${esc(name)}</strong></div>` : ''}
+${opts.preview ? `<div class="pv-bar">Vista previa de la nueva página web de <strong>${esc(name)}</strong>${opts.formAction ? '<a href="#quiero">Quiero esta web →</a>' : ''}</div>` : ''}
 <header><div class="wrap nav">
   <a class="brand" href="#inicio"><span class="brand-mark">${esc(initials(name))}</span><span>${esc(name)}</span></a>
   <nav class="nav-links"><a href="#servicios">Servicios</a><a href="#nosotros">Nosotros</a><a href="#visitanos">Visítanos</a></nav>
@@ -363,6 +442,8 @@ ${testimonials}
   <div class="ctas">${ctaPrimary}${ctaCall}</div>
 </div>
 </main>
+
+${opts.preview ? offerSection(name, opts.offer, opts.formAction, opts.requestState) : ''}
 
 <footer><div class="wrap foot">
   <span><strong>${esc(name)}</strong>${data.address ? ` · ${esc(data.address)}` : ''}</span>
