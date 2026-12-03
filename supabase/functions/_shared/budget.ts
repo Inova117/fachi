@@ -53,6 +53,8 @@ export const DAILY_LIMIT_MESSAGE =
 const RUN_ESTIMATES_USD: Record<string, number> = {
   'apify /damilo/google-maps-scraper': 0.0045, // por resultado (se multiplica)
   'treg treg.google.serp.maps': 0.02, // = X-Treg-Route-Max-Cost (real ~$0.002 por ~100 negocios)
+  'treg treg.google.maps.reviews': 0.01, // real ~$0.00014 por 10-20 reseñas
+  'openrouter chat/completions': 0.01, // textos de una web: real ~$0.001-0.003
   'ploid /linkedin/company': 0.012,
   'tikhub /api/v1/linkedin/web_v2/get_company_profile': 0.015,
   'hunterio /domain-search': 0.03,

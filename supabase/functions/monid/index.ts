@@ -42,8 +42,9 @@ import {
 } from '../_shared/workspace.ts';
 import { BUDGET_EXCEEDED_MESSAGE, estimateRunUsd, runCostUsd } from '../_shared/budget.ts';
 import { classifyWeb, countryCode, mapMapsRow, type Place } from '../_shared/places.ts';
+import { copyMessages, pickReviews, sanitizeCopy, type SiteCopy } from '../_shared/sitecopy.ts';
 
-const VERSION = '2026-12-03.1-treg-maps';
+const VERSION = '2026-12-03.2-site-content';
 
 // Contexto POR REQUEST (concurrencia segura dentro del mismo isolate).
 interface RequestScope {
@@ -53,6 +54,7 @@ interface RequestScope {
   admin: ReturnType<typeof serviceClient>;
   /** true = key de ZerionStudio → rige el tope mensual del workspace. */
   enforceCap: boolean;
+  llmKeySource: 'workspace' | 'platform' | 'none';
   action: string;
 }
 const scope = new AsyncLocalStorage<RequestScope>();
@@ -270,46 +272,114 @@ const TREG_MAPS_TOOL = 'treg.google.serp.maps';
 const TREG_MAX_COST_USD = 0.02;
 const TREG_TIMEOUT_MS = 45_000;
 
-/** null = Treg no respondió con datos (el llamador cae a Monid). */
-async function searchMapsTreg(businessType: string, location: string, limit: number) {
+/**
+ * Llamada a una herramienta de Treg con reserva de presupuesto. Es NUESTRA key:
+ * rige el tope del workspace aunque tenga key propia de Monid.
+ * null = Treg no respondió con datos (el llamador decide el respaldo).
+ */
+async function tregCall(tool: string, body: unknown, maxCostUsd: number): Promise<{ output: Record<string, unknown>; costUsd: number } | null> {
   if (!TREG_TOKEN) return null;
   const sc = currentScope();
-  // Es NUESTRA key: rige el tope del workspace aunque tenga key propia de Monid.
   const reservation = await reserveMonidRun(sc.admin, sc.ctx, {
-    action: sc.action, provider: 'treg', endpoint: TREG_MAPS_TOOL,
-    estimateUsd: estimateRunUsd('treg', TREG_MAPS_TOOL), enforce: true,
+    action: sc.action, provider: 'treg', endpoint: tool,
+    estimateUsd: estimateRunUsd('treg', tool), enforce: true,
   });
   if (!reservation) throw new BudgetExceededError();
   let resp: Response;
   try {
-    resp = await fetch(`https://treg.to/call/${TREG_MAPS_TOOL}`, {
+    resp = await fetch(`https://treg.to/call/${tool}`, {
       method: 'POST',
-      headers: {
-        'X-Treg-Token': TREG_TOKEN,
-        'X-Treg-Route-Max-Cost': String(TREG_MAX_COST_USD),
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({ q: `${businessType} en ${location}`, country: countryCode(sc.ctx.country), language: 'es' }),
+      headers: { 'X-Treg-Token': TREG_TOKEN, 'X-Treg-Route-Max-Cost': String(maxCostUsd), 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
       signal: AbortSignal.timeout(TREG_TIMEOUT_MS),
     });
   } catch (e) {
     // Timeout/red: puede haber cobrado → la reserva queda con el estimado.
-    console.error('[monid] treg sin respuesta', String(e));
+    console.error('[monid] treg sin respuesta', tool, String(e));
     return null;
   }
   const costUsd = Number(resp.headers.get('X-Treg-Cost-Micro') ?? 0) / 1_000_000;
-  const body = await resp.json().catch(() => null) as { output?: { places?: unknown[] } } | null;
+  const json = await resp.json().catch(() => null) as { output?: Record<string, unknown> } | null;
   // Treg no cobra llamadas fallidas (4xx/5xx).
   await settleMonidRun(sc.admin, reservation, resp.ok ? costUsd : 0, resp.headers.get('X-Treg-Call-Id'), resp.ok ? 'final' : 'void');
-  if (!resp.ok || !Array.isArray(body?.output?.places)) {
-    console.error('[monid] treg falló', resp.status, resp.headers.get('X-Treg-Error') ?? '');
+  if (!resp.ok || !json?.output) {
+    console.error('[monid] treg falló', tool, resp.status, resp.headers.get('X-Treg-Error') ?? '');
     return null;
   }
-  const places = (body.output.places as Record<string, unknown>[])
+  return { output: json.output, costUsd };
+}
+
+async function searchMapsTreg(businessType: string, location: string, limit: number) {
+  const r = await tregCall(TREG_MAPS_TOOL, {
+    q: `${businessType} en ${location}`, country: countryCode(currentScope().ctx.country), language: 'es',
+  }, TREG_MAX_COST_USD);
+  if (!r || !Array.isArray(r.output.places)) return null;
+  const places = (r.output.places as Record<string, unknown>[])
     .map(mapMapsRow)
     .filter((p) => p.placeId && p.company)
     .slice(0, Math.max(1, limit));
-  return { places, cost: { value: costUsd, currency: 'USD' } };
+  return { places, cost: { value: r.costUsd, currency: 'USD' } };
+}
+
+// ---------------------------------------------------------------------------
+// WEB PERSONALIZADA — reseñas reales (Treg) + textos a medida (IA).
+// IA incluida: key LLM del workspace o, si no tiene, la de ZerionStudio con su
+// tope de gasto. Si algo falla, el front se queda con la plantilla del nicho.
+// ---------------------------------------------------------------------------
+const TREG_REVIEWS_TOOL = 'treg.google.maps.reviews';
+
+async function siteContent(input: { placeId: string; name: string; category: string; city: string; nicheLabel: string; rating: number | null; reviewCount: number | null }) {
+  const sc = currentScope();
+  const rv = await tregCall(TREG_REVIEWS_TOOL, { place_id: input.placeId, limit: 20 }, 0.01);
+  const reviews = pickReviews(Array.isArray(rv?.output.reviews) ? (rv!.output.reviews as unknown[]) : []);
+
+  const llmKey = sc.llmKey || (Deno.env.get('OPENROUTER_API_KEY') ?? '');
+  const ownLlm = !!sc.llmKey && sc.llmKeySource === 'workspace';
+  let copy: SiteCopy | null = null;
+  // Diagnóstico sin datos sensibles: 'ok' | 'no_key' | 'http_<status>' | 'invalid' | 'timeout'.
+  let copyStatus = llmKey ? 'pending' : 'no_key';
+  if (llmKey) {
+    const reservation = await reserveMonidRun(sc.admin, sc.ctx, {
+      action: sc.action, provider: 'openrouter', endpoint: 'chat/completions',
+      estimateUsd: estimateRunUsd('openrouter', 'chat/completions'), enforce: !ownLlm,
+    });
+    if (!reservation) throw new BudgetExceededError();
+    let costUsd = 0;
+    let ok = false;
+    try {
+      const resp = await fetch(`${OPENROUTER_BASE_URL}/chat/completions`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${llmKey}`, 'Content-Type': 'application/json' },
+        signal: AbortSignal.timeout(30_000),
+        body: JSON.stringify({
+          model: SITE_COPY_MODEL,
+          max_tokens: 900,
+          temperature: 0.6,
+          reasoning: { enabled: false },
+          usage: { include: true },
+          response_format: { type: 'json_object' },
+          messages: copyMessages({ ...input, reviews }),
+        }),
+      });
+      const data = await resp.json().catch(() => null) as { choices?: Array<{ message?: { content?: string } }>; usage?: { cost?: number } } | null;
+      ok = resp.ok;
+      costUsd = Number(data?.usage?.cost ?? 0);
+      if (resp.ok) {
+        copy = sanitizeCopy(data?.choices?.[0]?.message?.content ?? '');
+        copyStatus = copy ? 'ok' : 'invalid';
+      } else {
+        copyStatus = `http_${resp.status}`;
+        console.error('[monid] site-content LLM', resp.status);
+      }
+    } catch (e) {
+      copyStatus = 'timeout';
+      console.error('[monid] site-content LLM sin respuesta', String(e));
+    } finally {
+      // Con key propia no gastamos nuestro presupuesto: se registra en 0.
+      await settleMonidRun(sc.admin, reservation, ownLlm ? 0 : ok ? (costUsd || estimateRunUsd('openrouter', 'chat/completions')) : 0, null, ok ? 'final' : 'void');
+    }
+  }
+  return { reviews, copy, copyStatus };
 }
 
 async function searchMaps(businessType: string, location: string, limit: number) {
@@ -600,6 +670,7 @@ function companySlugFrom(domain?: string, linkedinUrl?: string): string | null {
 // ============================================================================
 
 const OR_MODEL = Deno.env.get('ORCHESTRATE_MODEL') ?? 'deepseek/deepseek-v4-flash-0731';
+const SITE_COPY_MODEL = Deno.env.get('SITE_COPY_MODEL') ?? OR_MODEL;
 const OPENROUTER_BASE_URL = (Deno.env.get('OPENROUTER_BASE_URL') ?? 'https://openrouter.ai/api/v1').replace(/\/+$/, '');
 
 /** Parseo de intención → { niche, city, objetivo, tipo }. LLM SOLO hace esto. */
@@ -998,6 +1069,7 @@ Deno.serve(async (req) => {
     ctx,
     admin,
     enforceCap: monidKey.source !== 'workspace',
+    llmKeySource: llm.source,
     action,
   };
   return await scope.run(reqScope, () => dispatch(action, body, ctx, admin));
@@ -1043,6 +1115,24 @@ async function dispatch(action: string, body: any, ctx: Ctx, admin: ReturnType<t
       } finally {
         if (!ok) await finishSearch(admin, allow.searchId, 0);
       }
+    }
+
+    if (action === 'site-content') {
+      // Reseñas reales + textos a medida para la web de UN negocio.
+      const placeId = String(body.placeId ?? '').trim();
+      if (!/^[A-Za-z0-9_:-]{6,200}$/.test(placeId)) return json({ error: 'placeId inválido' }, 400);
+      const s = (v: unknown, max: number) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+      const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+      const result = await siteContent({
+        placeId,
+        name: s(body.name, 120) || 'el negocio',
+        category: s(body.category, 80) || 'negocio local',
+        city: s(body.city, 60) || 'su ciudad',
+        nicheLabel: s(body.nicheLabel, 40) || 'negocio local',
+        rating: num(body.rating),
+        reviewCount: num(body.reviewCount),
+      });
+      return json({ ...result, provider: 'treg' });
     }
 
     if (action === 'balance') {
