@@ -196,6 +196,8 @@ export interface OrchestrateTarget {
   phone: string | null;
   industry: string | null;
   size: string | null;
+  /** Clave que el servidor asignó al descubrirlo (liga el enriquecimiento a la búsqueda). */
+  key?: string;
 }
 
 const ENRICH_BATCH_SIZE = 3; // lote por llamada → cada request cabe en el límite serverless
@@ -216,20 +218,22 @@ export async function monidOrchestrate(
   if ((d as { error?: string })?.error) throw new Error((d as { error: string }).error);
   const intent = d.intent as OrchestrateResult['intent'];
   const targets = (d.targets ?? []) as OrchestrateTarget[];
+  // El servidor solo enriquece/finaliza targets de ESTA búsqueda (searchId).
+  const searchId = String(d.searchId ?? '');
   onProgress?.({ phase: 'discover', done: targets.length, total: targets.length });
 
   // FASE 2 — enriquecer en lotes chicos (Hunter + score; PDL solo si deep).
   const leads: OrchestrateLead[] = [];
   for (let i = 0; i < targets.length; i += ENRICH_BATCH_SIZE) {
     const batch = targets.slice(i, i + ENRICH_BATCH_SIZE);
-    const r = await invoke('enrich-batch', { targets: batch, deep: opts.deep === true });
+    const r = await invoke('enrich-batch', { searchId, targets: batch, deep: opts.deep === true });
     if ((r as { error?: string })?.error) throw new Error((r as { error: string }).error);
     leads.push(...((r.leads ?? []) as OrchestrateLead[]));
     onProgress?.({ phase: 'enrich', done: Math.min(i + ENRICH_BATCH_SIZE, targets.length), total: targets.length });
   }
 
   // FASE 3 — decision-makers para los que sostienen + filtro por objetivo.
-  const f = await invoke('finalize', { leads, intent });
+  const f = await invoke('finalize', { searchId, leads, intent });
   if ((f as { error?: string })?.error) throw new Error((f as { error: string }).error);
   onProgress?.({ phase: 'finalize', done: targets.length, total: targets.length });
   return {

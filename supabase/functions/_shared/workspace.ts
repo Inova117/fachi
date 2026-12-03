@@ -6,7 +6,7 @@
 // por ctx.workspaceId. Errores tipados → respuesta HTTP clara.
 // ============================================================================
 import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
-import { budgetStatus, type BudgetStatus, type SearchLimits } from './budget.ts';
+import { DAILY_LIMIT_MESSAGE, HOURLY_LIMIT_MESSAGE, budgetStatus, type BudgetStatus } from './budget.ts';
 
 export type SecretKind = 'llm' | 'deepgram' | 'netlify' | 'smtp' | 'monid';
 export type WorkspaceRole = 'owner' | 'admin' | 'member';
@@ -120,27 +120,96 @@ export async function monidBudget(admin: SupabaseClient, workspaceId: string, ow
   return budgetStatus(row?.cap_usd ?? null, Number(row?.spent_usd ?? 0));
 }
 
-export interface MonidUsageRow {
-  action: string;
-  provider: string;
-  endpoint: string;
-  runId: string | null;
-  costUsd: number;
+/**
+ * Reserva ATÓMICA del techo estimado de un run de Monid (RPC monid_reserve,
+ * bloquea la fila del workspace). Devuelve el id de la reserva o null si el
+ * run pasaría el tope. enforce=false → key propia: se registra pero sin tope.
+ */
+export async function reserveMonidRun(
+  admin: SupabaseClient, ctx: CallerContext,
+  r: { action: string; provider: string; endpoint: string; estimateUsd: number; enforce: boolean },
+): Promise<string | null> {
+  const { data, error } = await admin.rpc('monid_reserve', {
+    p_ws: ctx.workspaceId, p_user: ctx.userId, p_action: r.action, p_provider: r.provider,
+    p_endpoint: r.endpoint, p_estimate: r.estimateUsd, p_enforce: r.enforce,
+  });
+  // Si no se puede reservar, NO se lanza el run (fallar cerrado: es plata).
+  if (error) throw new Error(`No se pudo reservar presupuesto: ${error.message}`);
+  return typeof data === 'string' ? data : null;
 }
 
-/** Registra el gasto real. Nunca lanza: un fallo de log no debe romper la respuesta. */
-export async function recordMonidUsage(admin: SupabaseClient, ctx: CallerContext, rows: MonidUsageRow[]): Promise<void> {
-  if (!rows.length) return;
-  const { error } = await admin.from('monid_usage').insert(rows.map((r) => ({
-    workspace_id: ctx.workspaceId,
-    user_id: ctx.userId,
-    action: r.action,
-    provider: r.provider,
-    endpoint: r.endpoint,
-    run_id: r.runId,
-    cost_usd: r.costUsd,
-  })));
-  if (error) console.error('[monid_usage] no se pudo registrar', ctx.workspaceId, error.message);
+/** Cierra una reserva: 'final' con el costo real, 'void' si Monid no cobró. Nunca lanza. */
+export async function settleMonidRun(
+  admin: SupabaseClient, reservationId: string, costUsd: number, runId: string | null, status: 'final' | 'void',
+): Promise<void> {
+  const { error } = await admin.rpc('monid_settle', {
+    p_id: reservationId, p_cost: costUsd, p_run_id: runId, p_status: status,
+  });
+  // Si falla, la reserva queda con el estimado (techo): nunca se cobra de menos.
+  if (error) console.error('[monid_settle] no se pudo cerrar la reserva', reservationId, error.message);
+}
+
+export type SearchBegin =
+  | { allowed: true; searchId: string; granted: number }
+  | { allowed: false; reason: 'hourly' | 'daily'; message: string };
+
+/**
+ * Comprueba límites (leads/día, búsquedas/hora) y registra la búsqueda en una
+ * sola transacción (RPC monid_search_begin). countsAsSearch=false → acciones
+ * sueltas: gastan leads del día pero no cuentan para el límite por hora.
+ */
+export async function beginSearch(
+  admin: SupabaseClient, ctx: CallerContext, action: string, requested: number, countsAsSearch: boolean,
+): Promise<SearchBegin> {
+  const { data, error } = await admin.rpc('monid_search_begin', {
+    p_ws: ctx.workspaceId, p_user: ctx.userId, p_action: action,
+    p_requested: Math.max(0, Math.floor(requested)), p_counts_as_search: countsAsSearch,
+  });
+  if (error) throw new Error(`No se pudieron validar los límites: ${error.message}`);
+  const row = (Array.isArray(data) ? data[0] : data) as { search_id: string | null; granted: number; reason: string | null } | undefined;
+  if (!row || !row.search_id) {
+    const reason = row?.reason === 'hourly' ? 'hourly' : 'daily';
+    return { allowed: false, reason, message: reason === 'hourly' ? HOURLY_LIMIT_MESSAGE : DAILY_LIMIT_MESSAGE };
+  }
+  return { allowed: true, searchId: row.search_id, granted: Number(row.granted) };
+}
+
+/** Ajusta los leads entregados (≤ concedidos) y guarda los targets. Nunca lanza. */
+export async function finishSearch(
+  admin: SupabaseClient, searchId: string, leads: number,
+  targets?: { targets: unknown[]; keys: string[] },
+): Promise<void> {
+  const { error } = await admin.rpc('monid_search_finish', {
+    p_id: searchId, p_leads: Math.max(0, Math.floor(leads)),
+    p_targets: targets ? targets.targets : null, p_target_keys: targets ? targets.keys : null,
+  });
+  if (error) console.error('[monid_search_finish]', searchId, error.message);
+}
+
+/** Reclama targets de una búsqueda; devuelve solo las claves válidas y nuevas. */
+export async function claimSearchTargets(
+  admin: SupabaseClient, ctx: CallerContext, searchId: string, keys: string[],
+): Promise<string[]> {
+  const { data, error } = await admin.rpc('monid_search_claim', { p_id: searchId, p_ws: ctx.workspaceId, p_keys: keys });
+  if (error) throw new Error(`No se pudo validar la búsqueda: ${error.message}`);
+  return Array.isArray(data) ? (data as string[]) : [];
+}
+
+/** Targets guardados de una búsqueda del workspace (null si no existe). */
+export async function loadSearchTargets(
+  admin: SupabaseClient, ctx: CallerContext, searchId: string,
+): Promise<unknown[] | null> {
+  const { data, error } = await admin.from('monid_searches').select('targets')
+    .eq('id', searchId).eq('workspace_id', ctx.workspaceId).maybeSingle();
+  if (error) throw new Error(`No se pudo leer la búsqueda: ${error.message}`);
+  return Array.isArray(data?.targets) ? (data.targets as unknown[]) : null;
+}
+
+/** Marca la búsqueda como finalizada; false si ya lo estaba o no es del workspace. */
+export async function finalizeSearch(admin: SupabaseClient, ctx: CallerContext, searchId: string): Promise<boolean> {
+  const { data, error } = await admin.rpc('monid_search_finalize', { p_id: searchId, p_ws: ctx.workspaceId });
+  if (error) throw new Error(`No se pudo validar la búsqueda: ${error.message}`);
+  return data === true;
 }
 
 /** ¿El usuario `userId` pertenece al workspace? (para validar targets de edge fns) */
@@ -148,27 +217,4 @@ export async function isUserInWorkspace(admin: SupabaseClient, workspaceId: stri
   const { data } = await admin.from('workspace_members').select('user_id')
     .eq('workspace_id', workspaceId).eq('user_id', userId).maybeSingle();
   return !!data;
-}
-
-/** Límites anti-abuso de búsqueda del workspace (leads/día, búsquedas/hora). */
-export async function searchLimits(admin: SupabaseClient, workspaceId: string): Promise<SearchLimits> {
-  const { data, error } = await admin.rpc('monid_limits', { p_ws: workspaceId });
-  if (error) throw new Error(`No se pudieron leer los límites: ${error.message}`);
-  const r = (Array.isArray(data) ? data[0] : data) as
-    | { leads_per_day: number | null; searches_per_hour: number | null; leads_today: number; searches_last_hour: number }
-    | undefined;
-  return {
-    leadsPerDay: r?.leads_per_day ?? null,
-    searchesPerHour: r?.searches_per_hour ?? null,
-    leadsToday: Number(r?.leads_today ?? 0),
-    searchesLastHour: Number(r?.searches_last_hour ?? 0),
-  };
-}
-
-/** Registra una búsqueda que descubrió `leads` negocios. Nunca lanza. */
-export async function recordSearch(admin: SupabaseClient, ctx: CallerContext, action: string, leads: number): Promise<void> {
-  const { error } = await admin.from('monid_searches').insert({
-    workspace_id: ctx.workspaceId, user_id: ctx.userId, action, leads: Math.max(0, Math.floor(leads)),
-  });
-  if (error) console.error('[monid_searches] no se pudo registrar', ctx.workspaceId, error.message);
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { budgetStatus, runCostUsd, searchAllowance } from './budget';
+import { UNKNOWN_RUN_ESTIMATE_USD, budgetStatus, estimateRunUsd, runCostUsd } from './budget';
 
 describe('budgetStatus — tope mensual de Monid', () => {
   it('sin tope (plataforma / key propia) → siempre permitido', () => {
@@ -39,23 +39,14 @@ describe('runCostUsd', () => {
   });
 });
 
-describe('searchAllowance — 100 leads/día + 10 búsquedas/hora', () => {
-  const base = { leadsPerDay: 100, searchesPerHour: 10, leadsToday: 0, searchesLastHour: 0 };
-
-  it('día nuevo → permitido con lo pedido', () => {
-    expect(searchAllowance(base, 20)).toEqual({ allowed: true, maxLeads: 20 });
+describe('estimateRunUsd — techo reservado antes de cada run', () => {
+  it('Maps escala por resultado', () => {
+    expect(estimateRunUsd('apify', '/damilo/google-maps-scraper', 20)).toBe(0.09);
   });
-  it('quedan menos leads que los pedidos → recorta', () => {
-    expect(searchAllowance({ ...base, leadsToday: 95 }, 20)).toEqual({ allowed: true, maxLeads: 5 });
+  it('endpoint conocido → tarifa fija', () => {
+    expect(estimateRunUsd('pdl', '/v5/company/enrich')).toBe(0.12);
   });
-  it('100 leads ya usados → bloquea por día', () => {
-    expect(searchAllowance({ ...base, leadsToday: 100 }, 1)).toMatchObject({ allowed: false, reason: 'daily' });
-  });
-  it('10 búsquedas en la última hora → bloquea por hora', () => {
-    expect(searchAllowance({ ...base, searchesLastHour: 10 }, 5)).toMatchObject({ allowed: false, reason: 'hourly' });
-  });
-  it('plataforma (sin límites) → siempre permitido', () => {
-    expect(searchAllowance({ leadsPerDay: null, searchesPerHour: null, leadsToday: 9999, searchesLastHour: 999 }, 50))
-      .toEqual({ allowed: true, maxLeads: 50 });
+  it('endpoint desconocido → techo alto', () => {
+    expect(estimateRunUsd('nuevo', '/x')).toBe(UNKNOWN_RUN_ESTIMATE_USD);
   });
 });

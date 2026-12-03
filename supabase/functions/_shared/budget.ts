@@ -35,32 +35,41 @@ export const BUDGET_EXCEEDED_MESSAGE =
   'Llegaste al tope de búsquedas de este mes. Se renueva el día 1 o escríbenos para ampliarlo.';
 
 
-export interface SearchLimits {
-  leadsPerDay: number | null;
-  searchesPerHour: number | null;
-  leadsToday: number;
-  searchesLastHour: number;
-}
-
-export type SearchAllowance =
-  | { allowed: true; maxLeads: number }
-  | { allowed: false; reason: 'hourly' | 'daily'; message: string };
-
-/**
- * ¿Se puede lanzar una búsqueda que pide `requested` leads? Si quedan menos
- * leads del día que los pedidos, se recorta (no se bloquea). null = sin límite.
- */
-export function searchAllowance(l: SearchLimits, requested: number): SearchAllowance {
-  if (l.searchesPerHour !== null && l.searchesLastHour >= l.searchesPerHour) {
-    return { allowed: false, reason: 'hourly', message: HOURLY_LIMIT_MESSAGE };
-  }
-  if (l.leadsPerDay === null) return { allowed: true, maxLeads: requested };
-  const remaining = l.leadsPerDay - l.leadsToday;
-  if (remaining <= 0) return { allowed: false, reason: 'daily', message: DAILY_LIMIT_MESSAGE };
-  return { allowed: true, maxLeads: Math.min(requested, remaining) };
-}
-
+// Los límites de búsqueda se validan ATÓMICAMENTE en la base
+// (RPC monid_search_begin, tests en supabase/tests/workspaces_rls.sql).
 export const HOURLY_LIMIT_MESSAGE =
   'Hiciste muchas búsquedas en la última hora. Espera unos minutos y vuelve a intentar.';
 export const DAILY_LIMIT_MESSAGE =
   'Llegaste a tus leads de hoy. Mañana tienes una tanda nueva.';
+
+// ---------------------------------------------------------------------------
+// Reserva de presupuesto ANTES de cada run de Monid.
+// El costo real solo se conoce al terminar; para que dos requests en paralelo
+// (o una función que muere a mitad) no se pasen del tope, cada run reserva
+// primero un ESTIMADO (techo) de forma atómica en la base y al terminar lo
+// reemplaza por el costo real. Si la función muere, queda cobrado el estimado.
+// Los valores son techos conservadores medidos en producción (nov 2026).
+// ---------------------------------------------------------------------------
+const RUN_ESTIMATES_USD: Record<string, number> = {
+  'apify /damilo/google-maps-scraper': 0.0045, // por resultado (se multiplica)
+  'ploid /linkedin/company': 0.012,
+  'tikhub /api/v1/linkedin/web_v2/get_company_profile': 0.015,
+  'hunterio /domain-search': 0.03,
+  'crunchbase /get_organization_profile': 0.015,
+  'pdl /v5/company/enrich': 0.12,
+  'contactout /v1/people/decision-makers/work-email': 0.4, // con reveal: ~$0.07/email
+  'clay /search/query-mode': 0.005,
+  'clay /search/query-mode/run': 0.3,
+  'apollo /mixed_people/api_search': 0.1,
+};
+/** Para un endpoint que no está en la tabla: techo alto a propósito. */
+export const UNKNOWN_RUN_ESTIMATE_USD = 0.5;
+
+/** Techo estimado (USD) de un run. `results` = max_results en endpoints por resultado. */
+export function estimateRunUsd(provider: string, endpoint: string, results = 1): number {
+  const key = `${provider} ${endpoint}`;
+  const unit = RUN_ESTIMATES_USD[key];
+  if (unit === undefined) return UNKNOWN_RUN_ESTIMATE_USD;
+  if (key === 'apify /damilo/google-maps-scraper') return round4(unit * Math.max(1, Math.floor(results)));
+  return unit;
+}

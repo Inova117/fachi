@@ -36,27 +36,33 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
-  WorkspaceError, monidBudget, recordMonidUsage, recordSearch, resolveCaller, resolveKey, searchLimits,
-  serviceClient, type MonidUsageRow,
+  WorkspaceError, beginSearch, claimSearchTargets, finalizeSearch, finishSearch, loadSearchTargets,
+  monidBudget, reserveMonidRun, resolveCaller, resolveKey, serviceClient, settleMonidRun,
+  type CallerContext,
 } from '../_shared/workspace.ts';
-import { BUDGET_EXCEEDED_MESSAGE, runCostUsd, searchAllowance } from '../_shared/budget.ts';
+import { BUDGET_EXCEEDED_MESSAGE, estimateRunUsd, runCostUsd } from '../_shared/budget.ts';
 
-const VERSION = '2026-11-27.1-workspaces';
+const VERSION = '2026-12-02.1-audit';
 
 // Contexto POR REQUEST (concurrencia segura dentro del mismo isolate).
 interface RequestScope {
   apiKey: string;
   llmKey: string;
-  /** USD que quedan del tope al empezar el request; null = sin tope. */
-  remainingUsd: number | null;
-  spentUsd: number;
-  runs: MonidUsageRow[];
+  ctx: CallerContext;
+  admin: ReturnType<typeof serviceClient>;
+  /** true = key de ZerionStudio → rige el tope mensual del workspace. */
+  enforceCap: boolean;
   action: string;
 }
 const scope = new AsyncLocalStorage<RequestScope>();
 
 class BudgetExceededError extends Error {
   constructor() { super(BUDGET_EXCEEDED_MESSAGE); this.name = 'BudgetExceededError'; }
+}
+
+/** Error cuyo mensaje SÍ se muestra al cliente (el resto se registra y se oculta). */
+class UserFacingError extends Error {
+  constructor(message: string, public readonly status = 400) { super(message); this.name = 'UserFacingError'; }
 }
 
 function currentScope(): RequestScope {
@@ -108,7 +114,7 @@ interface MonidRun {
 
 function requireKey(): string {
   const key = currentScope().apiKey;
-  if (!key) throw new Error('La búsqueda de clientes no está configurada todavía.');
+  if (!key) throw new UserFacingError('La búsqueda de clientes no está configurada todavía.', 503);
   return key;
 }
 
@@ -152,33 +158,50 @@ async function monidGet(path: string, attempt = 1): Promise<unknown> {
 /** Fire + poll hasta COMPLETED (o terminal). */
 async function monidRun(input: MonidRunInput): Promise<MonidRun> {
   requireKey();
-  // Tope mensual: se corta ANTES de gastar. Puede pasarse como mucho por el
-  // costo de un run (el costo real solo se conoce al terminar).
+  // Tope mensual: ANTES de gastar se reserva el techo estimado del run de forma
+  // atómica en la base (requests en paralelo no pueden pasarse del tope). Al
+  // terminar se reemplaza por el costo real; si la función muere a mitad, queda
+  // cobrado el estimado (nunca se cobra de menos).
   const sc = currentScope();
-  if (sc.remainingUsd !== null && sc.spentUsd >= sc.remainingUsd) throw new BudgetExceededError();
+  const results = Number((input.input.body as { max_results?: number } | undefined)?.max_results ?? 1);
+  const reservation = await reserveMonidRun(sc.admin, sc.ctx, {
+    action: sc.action,
+    provider: input.provider,
+    endpoint: input.endpoint,
+    estimateUsd: estimateRunUsd(input.provider, input.endpoint, results),
+    enforce: sc.enforceCap,
+  });
+  if (!reservation) throw new BudgetExceededError();
   const req: Record<string, unknown> = { provider: input.provider, endpoint: input.endpoint };
   if (Object.keys(input.input).length) req.input = input.input;
 
-  const started = (await monidPost('/v1/run', req)) as { runId?: string };
-  const runId = started.runId;
-  if (!runId) throw new Error('Monid no devolvió runId');
+  let runId: string | undefined;
+  try {
+    const started = (await monidPost('/v1/run', req)) as { runId?: string };
+    runId = started.runId;
+  } catch (e) {
+    // Monid rechazó el run: no hubo cobro.
+    await settleMonidRun(sc.admin, reservation, 0, null, 'void');
+    throw e;
+  }
+  if (!runId) {
+    await settleMonidRun(sc.admin, reservation, 0, null, 'void');
+    throw new Error('Monid no devolvió runId');
+  }
 
   const deadline = Date.now() + RUN_TIMEOUT_MS;
   while (Date.now() < deadline) {
     const run = (await monidGet(`/v1/runs/${encodeURIComponent(runId)}`)) as MonidRun;
     const terminal = run.status === 'COMPLETED' || run.status === 'FAILED' || run.status === 'BLOCKED';
-    if (terminal) {
-      const costUsd = runCostUsd(run.cost);
-      sc.spentUsd += costUsd;
-      sc.runs.push({ action: sc.action, provider: input.provider, endpoint: input.endpoint, runId, costUsd });
-    }
+    if (terminal) await settleMonidRun(sc.admin, reservation, runCostUsd(run.cost), runId, 'final');
     if (run.status === 'COMPLETED') return run;
     if (run.status === 'FAILED' || run.status === 'BLOCKED') {
       throw new Error(`Run Monid ${run.status}`);
     }
     await new Promise((r) => setTimeout(r, POLL_MS));
   }
-  throw new Error('Monid run superó los 60s');
+  // Timeout: el run puede seguir corriendo y cobrar → la reserva queda con el estimado.
+  throw new Error(`Monid run superó los ${RUN_TIMEOUT_MS / 1000}s`);
 }
 
 // ---------------------------------------------------------------------------
@@ -721,6 +744,14 @@ interface Target {
   size: string | null;
 }
 
+/** Clave estable de un target (dominio o nombre): liga enrich-batch/finalize a
+ *  lo que el SERVIDOR descubrió en orchestrate (el cliente no puede inventar). */
+function targetKey(t: { domain?: string | null; name?: string | null; website?: string | null; company?: string | null }): string {
+  const rawDomain = t.domain || t.website;
+  const domain = rawDomain ? domainOnly(rawDomain) : null;
+  return String(domain || t.name || t.company || '').trim().toLowerCase();
+}
+
 /** FASE 1 — descubrimiento (rápido, ~10s): Maps para B2C, Clay para B2B.
  *  Devuelve targets SIN enriquecer. Cabe holgado en el límite de edge function. */
 async function discoverTargets(intent: Intent, maxLeads: number): Promise<Target[]> {
@@ -803,6 +834,63 @@ function domainOnly(url: string): string | null {
 }
 
 // ---------------------------------------------------------------------------
+// Acciones sueltas (una empresa / una búsqueda de personas)
+// ---------------------------------------------------------------------------
+type Validated<T> = { value: T } | { error: string };
+interface SingleAction<T> {
+  countsAsSearch: boolean;
+  validate(body: Record<string, unknown>): Validated<T>;
+  run(input: T): Promise<Record<string, unknown>>;
+}
+const str = (v: unknown) => (typeof v === 'string' ? v.trim() : '');
+// deno-lint-ignore no-explicit-any -- tabla heterogénea; cada entrada tipa su input
+const SINGLE_ACTIONS: Record<string, SingleAction<any>> = {
+  enrich: {
+    countsAsSearch: false,
+    validate: (b) => {
+      const linkedinUrl = str(b.linkedinUrl) || undefined;
+      const domain = str(b.domain) || undefined;
+      return linkedinUrl || domain ? { value: { linkedinUrl, domain } } : { error: 'Proporciona linkedinUrl o domain' };
+    },
+    run: async (i: { linkedinUrl?: string; domain?: string }) => ({ signals: await enrichCompany(i) }),
+  },
+  people: {
+    countsAsSearch: true,
+    validate: (b) => {
+      const query = str(b.query) || undefined;
+      const personTitles = Array.isArray(b.personTitles)
+        ? (b.personTitles as unknown[]).filter((x): x is string => typeof x === 'string').slice(0, 10)
+        : [];
+      const keywords = str(b.keywords) || undefined;
+      const companyDomain = str(b.companyDomain) || undefined;
+      if (!query && !personTitles.length && !keywords) {
+        return { error: 'Proporciona query (Clay) o personTitles/keywords (Apollo)' };
+      }
+      return { value: { query, personTitles, keywords, companyDomain } };
+    },
+    run: (i: PeopleSearchOptions) => searchPeople(i),
+  },
+  firma: {
+    countsAsSearch: false,
+    validate: (b) => (str(b.website) ? { value: str(b.website) } : { error: 'Proporciona website' }),
+    run: (website: string) => enrichFirm(website),
+  },
+  'decision-makers': {
+    countsAsSearch: false,
+    validate: (b) => (str(b.company)
+      ? { value: { company: str(b.company), reveal: b.reveal !== false } }
+      : { error: 'Proporciona company (nombre o dominio)' }),
+    run: (i: { company: string; reveal: boolean }) => decisionMakers(i.company, i.reveal),
+  },
+  // Revela emails/phones (~$0.07 por email) — bajo demanda, no en la corrida.
+  reveal: {
+    countsAsSearch: false,
+    validate: (b) => (str(b.company) ? { value: str(b.company) } : { error: 'Proporciona company (nombre o dominio)' }),
+    run: (company: string) => decisionMakers(company, true),
+  },
+};
+
+// ---------------------------------------------------------------------------
 // handler
 // ---------------------------------------------------------------------------
 Deno.serve(async (req) => {
@@ -837,6 +925,7 @@ Deno.serve(async (req) => {
     console.error('[monid] contexto', ctx.workspaceId, String(e));
     return json({ error: 'No se pudo preparar la búsqueda. Intenta de nuevo.' }, 500);
   }
+  // Chequeo rápido; el control real es la reserva atómica de cada run.
   if (action !== 'balance' && !budget.allowed) {
     return json({ error: BUDGET_EXCEEDED_MESSAGE, code: 'budget_exceeded' }, 402);
   }
@@ -844,17 +933,12 @@ Deno.serve(async (req) => {
   const reqScope: RequestScope = {
     apiKey: monidKey.key ?? '',
     llmKey: llm.key ?? '',
-    remainingUsd: budget.remainingUsd,
-    spentUsd: 0,
-    runs: [],
+    ctx,
+    admin,
+    enforceCap: monidKey.source !== 'workspace',
     action,
   };
-  try {
-    return await scope.run(reqScope, () => dispatch(action, body, ctx, admin));
-  } finally {
-    // Siempre: los runs terminados cuestan aunque el request falle después.
-    await recordMonidUsage(admin, ctx, reqScope.runs);
-  }
+  return await scope.run(reqScope, () => dispatch(action, body, ctx, admin));
 });
 
 type Ctx = Awaited<ReturnType<typeof resolveCaller>>;
@@ -869,59 +953,34 @@ async function dispatch(action: string, body: any, ctx: Ctx, admin: ReturnType<t
       if (!businessType || !location) {
         return json({ error: 'Indica tipo de negocio y ubicación' }, 400);
       }
-      const allow = searchAllowance(await searchLimits(admin, ctx.workspaceId), requested);
+      const allow = await beginSearch(admin, ctx, 'search', requested, true);
       if (!allow.allowed) return json({ error: allow.message, code: `limit_${allow.reason}` }, 429);
-      const result = await searchMaps(businessType, location, allow.maxLeads);
-      await recordSearch(admin, ctx, 'search', result.places.length);
-      return json({ places: result.places, cost: result.cost, provider: 'monid' });
-    }
-
-    if (action === 'enrich') {
-      const linkedinUrl = typeof body.linkedinUrl === 'string' ? body.linkedinUrl : undefined;
-      const domain = typeof body.domain === 'string' && body.domain.trim() ? body.domain.trim() : undefined;
-      if (!linkedinUrl && !domain) {
-        return json({ error: 'Proporciona linkedinUrl o domain' }, 400);
+      let delivered = 0;
+      try {
+        const result = await searchMaps(businessType, location, allow.granted);
+        delivered = result.places.length;
+        return json({ places: result.places, cost: result.cost, provider: 'monid' });
+      } finally {
+        await finishSearch(admin, allow.searchId, delivered);
       }
-      const signals = await enrichCompany({ linkedinUrl, domain });
-      return json({ signals, provider: 'monid' });
     }
 
-    if (action === 'people') {
-      const query = typeof body.query === 'string' && body.query.trim() ? body.query.trim() : undefined;
-      const personTitles = Array.isArray(body.personTitles)
-        ? body.personTitles.filter((x: unknown) => typeof x === 'string').slice(0, 10)
-        : [];
-      const keywords = typeof body.keywords === 'string' && body.keywords.trim() ? body.keywords.trim() : undefined;
-      const companyDomain = typeof body.companyDomain === 'string' ? body.companyDomain : undefined;
-      if (!query && !personTitles.length && !keywords) {
-        return json({ error: 'Proporciona query (Clay) o personTitles/keywords (Apollo)' }, 400);
+    // Acciones sueltas sobre UNA empresa: gastan 1 lead del día (no cuentan
+    // como búsqueda por hora). 'people' es una búsqueda (sí cuenta por hora).
+    const single = SINGLE_ACTIONS[action];
+    if (single) {
+      const input = single.validate(body);
+      if ('error' in input) return json({ error: input.error }, 400);
+      const allow = await beginSearch(admin, ctx, action, 1, single.countsAsSearch);
+      if (!allow.allowed) return json({ error: allow.message, code: `limit_${allow.reason}` }, 429);
+      let ok = false;
+      try {
+        const result = await single.run(input.value);
+        ok = true;
+        return json({ ...result, provider: 'monid' });
+      } finally {
+        if (!ok) await finishSearch(admin, allow.searchId, 0);
       }
-      const result = await searchPeople({ query, personTitles, keywords, companyDomain });
-      return json({ ...result, provider: 'monid' });
-    }
-
-    if (action === 'firma') {
-      const website = String(body.website ?? '').trim();
-      if (!website) return json({ error: 'Proporciona website' }, 400);
-      const result = await enrichFirm(website);
-      return json({ ...result, provider: 'monid' });
-    }
-
-    if (action === 'decision-makers') {
-      const company = String(body.company ?? '').trim();
-      if (!company) return json({ error: 'Proporciona company (nombre o dominio)' }, 400);
-      const reveal = body.reveal !== false; // por defecto true (incluye emails)
-      const result = await decisionMakers(company, reveal);
-      return json({ ...result, provider: 'monid' });
-    }
-
-    if (action === 'reveal') {
-      // Revela emails/phones de los decision-makers de UNA empresa (reveal=true).
-      // Cobra ~$0.07 por email encontrado — se usa bajo demanda, no en la corrida.
-      const company = String(body.company ?? '').trim();
-      if (!company) return json({ error: 'Proporciona company (nombre o dominio)' }, 400);
-      const result = await decisionMakers(company, true);
-      return json({ ...result, provider: 'monid' });
     }
 
     if (action === 'balance') {
@@ -933,34 +992,66 @@ async function dispatch(action: string, body: any, ctx: Ctx, admin: ReturnType<t
 
     if (action === 'orchestrate') {
       // FASE 1 (rapidísimo): parsea intención + descubre targets (Maps/Clay).
-      // Devuelve los targets SIN enriquecer; el front los enriquece en lotes.
-      const text = String(body.text ?? body.prompt ?? '').trim();
+      // Devuelve los targets SIN enriquecer + searchId; el front los enriquece
+      // en lotes citando ese searchId (el servidor guarda qué descubrió).
+      const text = String(body.text ?? body.prompt ?? '').trim().slice(0, 500);
       if (!text) return json({ error: 'Dime qué quieres buscar (ej. "dame dentistas en Quito que sostengan el ticket")' }, 400);
       const requested = Math.min(Math.max(Number(body.maxLeads) || 8, 1), 20);
-      const allow = searchAllowance(await searchLimits(admin, ctx.workspaceId), requested);
+      const allow = await beginSearch(admin, ctx, 'orchestrate', requested, true);
       if (!allow.allowed) return json({ error: allow.message, code: `limit_${allow.reason}` }, 429);
-      const maxLeads = allow.maxLeads;
-      const intent = await parseIntent(text);
-      if (!intent.city && intent.tipo === 'local') {
-        return json({ error: 'No detecté una ciudad. Prueba: "dame dentistas en Quito que sostengan el ticket".', intent }, 422);
+      let delivered = 0;
+      let stored: { targets: unknown[]; keys: string[] } | undefined;
+      try {
+        const intent = await parseIntent(text);
+        if (!intent.city && intent.tipo === 'local') {
+          return json({ error: 'No detecté una ciudad. Prueba: "dame dentistas en Quito que sostengan el ticket".', intent }, 422);
+        }
+        const seen = new Set<string>();
+        const targets = (await discoverTargets(intent, allow.granted))
+          .map((t) => ({ ...t, key: targetKey(t) }))
+          .filter((t) => t.key && !seen.has(t.key) && seen.add(t.key));
+        delivered = targets.length;
+        stored = { targets, keys: targets.map((t) => t.key) };
+        return json({ intent, targets, total: targets.length, searchId: allow.searchId, provider: 'monid' });
+      } finally {
+        await finishSearch(admin, allow.searchId, delivered, stored);
       }
-      const targets = await discoverTargets(intent, maxLeads);
-      await recordSearch(admin, ctx, 'orchestrate', targets.length);
-      return json({ intent, targets, total: targets.length, provider: 'monid' });
     }
 
     if (action === 'enrich-batch') {
-      // FASE 2 (lote ≤3): enriquecer los targets que el front ya descubrió.
+      // FASE 2 (lote ≤3): enriquecer targets QUE EL SERVIDOR DESCUBRIÓ en esta
+      // búsqueda. Cada target se enriquece una sola vez; los del cliente solo
+      // sirven para elegir cuáles (se usan los datos guardados, no los suyos).
+      const searchId = typeof body.searchId === 'string' ? body.searchId : '';
       const rawTargets = Array.isArray(body.targets) ? body.targets.slice(0, 3) : [];
+      if (!searchId) return json({ error: 'Actualiza la página e intenta la búsqueda de nuevo.', code: 'search_required' }, 400);
       if (!rawTargets.length) return json({ error: 'targets requerido (lote ≤3)' }, 400);
-      const targets = rawTargets.map((t: unknown) => t as Target);
+      const wanted = rawTargets.map((t: unknown) => {
+        const o = (t ?? {}) as Record<string, unknown>;
+        return typeof o.key === 'string' && o.key ? o.key.toLowerCase() : targetKey(o as Partial<Target>);
+      }).filter(Boolean) as string[];
+      const claimed = await claimSearchTargets(admin, ctx, searchId, wanted);
+      if (!claimed.length) return json({ leads: [], provider: 'monid' });
+      const stored = ((await loadSearchTargets(admin, ctx, searchId)) ?? []) as Array<Target & { key: string }>;
+      const targets = stored.filter((t) => claimed.includes(t.key));
       const leads = await enrichBatch(targets, body.deep === true);
       return json({ leads, provider: 'monid' });
     }
 
     if (action === 'finalize') {
-      // FASE 3 (rápido): decision-makers para los que sostienen + filtro.
-      const leads = (Array.isArray(body.leads) ? body.leads : []) as LeadRow[];
+      // FASE 3 (rápido, UNA vez por búsqueda): decision-makers para los que
+      // sostienen (máx. 2 runs) + filtro. Solo leads de esta búsqueda.
+      const searchId = typeof body.searchId === 'string' ? body.searchId : '';
+      if (!searchId) return json({ error: 'Actualiza la página e intenta la búsqueda de nuevo.', code: 'search_required' }, 400);
+      const stored = await loadSearchTargets(admin, ctx, searchId);
+      if (!stored) return json({ error: 'Búsqueda no encontrada' }, 404);
+      if (!(await finalizeSearch(admin, ctx, searchId))) {
+        return json({ error: 'Esta búsqueda ya se completó.', code: 'already_finalized' }, 409);
+      }
+      const keys = new Set((stored as Array<{ key?: string }>).map((t) => t.key).filter(Boolean));
+      const leads = ((Array.isArray(body.leads) ? body.leads : []) as LeadRow[])
+        .filter((l) => keys.has(targetKey({ website: l.website, company: l.company })))
+        .slice(0, 20);
       const intent = (body.intent ?? { niche: 'negocio', city: '', objetivo: 'todos', tipo: 'local' }) as Intent;
       const result = await finalizeOrch(leads, intent);
       return json({ ...result, provider: 'monid' });
@@ -969,7 +1060,9 @@ async function dispatch(action: string, body: any, ctx: Ctx, admin: ReturnType<t
     return json({ error: `Acción desconocida: ${action}` }, 400);
   } catch (e) {
     if (e instanceof BudgetExceededError) return json({ error: e.message, code: 'budget_exceeded' }, 402);
+    if (e instanceof UserFacingError) return json({ error: e.message }, e.status);
+    // El detalle (mensajes de Monid/proveedores) queda en los logs, no al cliente.
     console.error('[monid]', action, ctx.workspaceId, String(e));
-    return json({ error: String(e instanceof Error ? e.message : e) }, 502);
+    return json({ error: 'La búsqueda falló. Intenta de nuevo en unos minutos.' }, 502);
   }
 }
