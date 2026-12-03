@@ -80,3 +80,27 @@ con tope (decisión 3).
   webhooks Standard Webhooks (HMAC-SHA256 sobre `{webhook-id}.{webhook-timestamp}.{body}`,
   header `webhook-signature: v1,<base64>`, secret `ws_...`), eventos
   `payment.succeeded` / `membership.activated`, y entorno sandbox para pruebas.
+
+## Arreglos de la auditoría (2026-12-02) — migración 20261202000000_audit_fixes.sql
+- **Campañas automáticas solo en plataforma.** `run-campaign` usa nuestra key de
+  Apify: la RLS impide que un cliente cree campañas y la función filtra todo
+  (campañas, dedupe, feedback, asignación) al workspace de plataforma. Sin
+  `CRON_SECRET` la función queda cerrada (antes quedaba abierta).
+- **Jerarquía owner > admin > member** (`can_manage_profile` + `admin-users`):
+  un admin no puede editar, desactivar, borrar ni cambiar la contraseña del
+  owner ni de otro admin; solo el owner crea admins.
+- **Rol desde `app_metadata`** en el alta (antes `user_metadata`, editable por
+  quien se registra).
+- **Límite de usuarios por workspace**: `max_members`, **3 por defecto** para
+  clientes (provisional, a confirmar con el modelo comercial), sin límite en
+  plataforma. Lo valida un trigger con bloqueo y `admin-users` antes de crear.
+- **Presupuesto Monid con reserva atómica**: cada run reserva un techo estimado
+  (`monid_reserve`, bloqueo de la fila del workspace) y al terminar se cierra
+  con el costo real (`monid_settle`). Si la función muere, queda el estimado.
+  Esta es la base sobre la que se debe construir el sistema de créditos.
+- **Límites atómicos y búsquedas ligadas**: `monid_search_begin` valida y
+  registra en una transacción. Todas las acciones pagadas gastan leads del día
+  (las sueltas: 1 lead, sin contar como búsqueda por hora). `enrich-batch` y
+  `finalize` solo operan sobre targets que el servidor descubrió en esa
+  búsqueda (`searchId`), cada uno una vez, y `finalize` una vez por búsqueda.
+- **Anti-SSRF**: las webs de terceros se descargan con `_shared/safeFetch.ts`.
