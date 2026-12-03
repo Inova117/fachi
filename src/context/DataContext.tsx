@@ -132,7 +132,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   // Separación de libros de negocio: cada usuario (ADMIN INCLUIDO) opera solo
   // sus leads. allLeads queda para las vistas de supervisión/analítica.
-  const myLeads = user ? allLeads.filter((l) => l.assignedTo === user.id) : [];
+  const myLeads = useMemo(
+    () => (user ? allLeads.filter((l) => l.assignedTo === user.id) : []),
+    [user, allLeads],
+  );
 
   // Memoized so the context value keeps a stable identity between renders that
   // don't change the data — avoids re-render / effect-refire storms in consumers

@@ -34,7 +34,6 @@ import { WorkspaceError, requirePlatformWorkspace, resolveCaller } from '../_sha
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
 
 const META_CAPI_TOKEN = Deno.env.get('META_CAPI_TOKEN') ?? '';
 // Dataset (antes "pixel") id. Default = el dataset de ZerionStudio de la guía.

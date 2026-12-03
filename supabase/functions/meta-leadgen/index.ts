@@ -30,7 +30,7 @@
 //   supabase secrets set META_DEFAULT_ASSIGNEE=<uuid del profile dueño; opcional>
 // ============================================================================
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
@@ -141,7 +141,7 @@ async function handleEvent(req: Request): Promise<Response> {
 // Bajar UN lead de la Graph API e insertarlo
 // ---------------------------------------------------------------------------
 async function ingestLead(
-  admin: ReturnType<typeof createClient>,
+  admin: SupabaseClient,
   leadgenId: string,
   assignee: string
 ): Promise<'created' | 'duplicate'> {
@@ -251,7 +251,7 @@ function mapFieldData(fd: GraphField[]): Record<string, string> {
 
 /** Dueño del lead: META_DEFAULT_ASSIGNEE si es un profile válido; si no, el
  *  primer admin; si no hay admin, cualquier profile. null si la tabla está vacía. */
-async function resolveAssignee(admin: ReturnType<typeof createClient>): Promise<string | null> {
+async function resolveAssignee(admin: SupabaseClient): Promise<string | null> {
   if (META_DEFAULT_ASSIGNEE) {
     const { data } = await admin
       .from('profiles')
@@ -280,7 +280,7 @@ async function resolveAssignee(admin: ReturnType<typeof createClient>): Promise<
 }
 
 /** max(position) en la columna 'nuevo' (mismo criterio que el cliente/mock). */
-async function maxPosition(admin: ReturnType<typeof createClient>): Promise<number> {
+async function maxPosition(admin: SupabaseClient): Promise<number> {
   const { data } = await admin
     .from('leads')
     .select('position')

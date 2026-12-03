@@ -121,7 +121,7 @@ export function LeadsPage() {
       );
     }
     return list;
-  }, [scopedLeads, chips, user, query]);
+  }, [scopedLeads, chips, query]);
 
   const detailLead = detail ? leads.find((l) => l.id === detail.id) ?? null : null;
 

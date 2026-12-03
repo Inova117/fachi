@@ -200,7 +200,8 @@ async function kimiFetch(req: OpenAIRequest): Promise<Response> {
       // dejar al vendedor esperando en silencio.
       signal: AbortSignal.timeout(60000),
       body: JSON.stringify({
-        model: req.model,
+        // req.model es un id de OpenRouter; Moonshot necesita el suyo.
+        model: KIMI_MODEL,
         max_tokens: req.max_tokens,
         stream: req.stream ?? false,
         temperature: 0.6,
@@ -510,7 +511,7 @@ async function handleAuthed(req: Request): Promise<Response> {
     const form = new FormData();
     form.append('model', WHISPER_MODEL);
     form.append('language', 'es');
-    form.append('file', new Blob([wavBytes], { type: mimeType }), 'llamada.webm');
+    form.append('file', new Blob([new Uint8Array(wavBytes)], { type: mimeType }), 'llamada.webm');
     let whisperRes: Response;
     try {
       whisperRes = await fetch(`${OPENROUTER_BASE_URL}/audio/transcriptions`, {
