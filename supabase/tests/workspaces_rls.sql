@@ -490,5 +490,88 @@ do $$ begin
   raise notice 'PASS alta vía UPDATE de app_metadata (createUser)';
 end $$;
 
+-- Semana 2: links de vista previa + visitas.
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"b0000000-0000-4000-8000-000000000001","role":"authenticated"}';
+do $$
+declare v_slug text; n int;
+begin
+  insert into public.site_previews (place_id, business_name, phone, niche_key, data, created_by)
+  values ('place-1', 'Taller Pérez Ñandú', '+593991234567', 'taller', '{"name":"Taller Pérez"}', 'b0000000-0000-4000-8000-000000000001')
+  returning slug into v_slug;
+  if v_slug !~ '^taller-perez-nandu-[a-f0-9]{10}$' then raise exception 'FAIL: slug inesperado %', v_slug; end if;
+  if (select workspace_id from public.site_previews where slug = v_slug) <> 'b0000000-0000-4000-8000-00000000000b' then
+    raise exception 'FAIL: workspace del preview'; end if;
+  -- El cliente no puede inflar visitas ni elegir el slug.
+  begin
+    update public.site_previews set views = 999 where slug = v_slug;
+    raise exception 'FAIL: el cliente cambió las visitas';
+  exception when insufficient_privilege then null; end;
+  begin
+    update public.site_previews set slug = 'mio' where slug = v_slug;
+    raise exception 'FAIL: el cliente cambió el slug';
+  exception when insufficient_privilege then null; end;
+  begin
+    insert into public.site_preview_views (preview_id, workspace_id, visitor)
+    select id, workspace_id, 'abcdefabcdefabcdef' from public.site_previews where slug = v_slug;
+    raise exception 'FAIL: el cliente insertó visitas';
+  exception when insufficient_privilege then null; end;
+  -- Una web por negocio: el mismo place_id choca.
+  begin
+    insert into public.site_previews (place_id, business_name, data, created_by)
+    values ('place-1', 'Otro', '{}', 'b0000000-0000-4000-8000-000000000001');
+    raise exception 'FAIL: dos webs para el mismo negocio';
+  exception when unique_violation then null; end;
+  update public.site_previews set niche_key = 'generico', sent_at = now() where slug = v_slug;
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'FAIL: el creador debe poder editar su web'; end if;
+  perform set_config('test.slug', v_slug, true);
+  raise notice 'PASS site_previews (alta, slug, columnas protegidas)';
+end $$;
+
+-- Visitas por la puerta pública (anon), con dedupe de 30 min y sin contar bots.
+set local role anon;
+set local request.jwt.claims = '{"role":"anon"}';
+do $$
+declare r record; v_slug text := current_setting('test.slug');
+begin
+  select * into r from public.site_preview_open(v_slug, 'aaaaaaaaaaaaaaaa1111', true);
+  if r.business_name <> 'Taller Pérez Ñandú' then raise exception 'FAIL: open no devolvió los datos'; end if;
+  perform public.site_preview_open(v_slug, 'aaaaaaaaaaaaaaaa1111', true);   -- mismo visitante: no cuenta
+  perform public.site_preview_open(v_slug, 'bbbbbbbbbbbbbbbb2222', false);  -- bot / vendedor: no cuenta
+  perform public.site_preview_open(v_slug, 'cccccccccccccccc3333', true);
+  perform public.site_preview_open(v_slug, 'no-hex!', true);               -- visitante inválido: no cuenta
+  if exists (select 1 from public.site_preview_open('no-existe-123', 'aaaaaaaaaaaaaaaa1111', true)) then
+    raise exception 'FAIL: slug inexistente devolvió datos'; end if;
+  if exists (select 1 from public.site_preview_open('x'' or 1=1 --', 'aaaaaaaaaaaaaaaa1111', true)) then
+    raise exception 'FAIL: slug inválido devolvió datos'; end if;
+  begin
+    perform 1 from public.site_previews limit 1;
+    raise exception 'FAIL: anon lee site_previews';
+  exception when insufficient_privilege then null; end;
+  raise notice 'PASS site_preview_open (anon)';
+end $$;
+
+reset role;
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"b0000000-0000-4000-8000-000000000001","role":"authenticated"}';
+do $$
+declare v_slug text := current_setting('test.slug');
+begin
+  if (select views from public.site_previews where slug = v_slug) <> 2 then
+    raise exception 'FAIL: deberían ser 2 visitas, hay %', (select views from public.site_previews where slug = v_slug); end if;
+  if (select count(*) from public.site_preview_views) <> 2 then raise exception 'FAIL: B debe ver sus 2 visitas'; end if;
+  if (select last_viewed_at from public.site_previews where slug = v_slug) is null then raise exception 'FAIL: last_viewed_at'; end if;
+  raise notice 'PASS conteo de visitas';
+end $$;
+-- Otro workspace no ve la web de B.
+set local request.jwt.claims = '{"sub":"a0000000-0000-4000-8000-000000000001","role":"authenticated"}';
+do $$ begin
+  if (select count(*) from public.site_previews) <> 0 or (select count(*) from public.site_preview_views) <> 0 then
+    raise exception 'FAIL: A ve las webs de B'; end if;
+  raise notice 'PASS webs aisladas por workspace';
+end $$;
+reset role;
+
 rollback;
 \echo 'RLS: TODOS LOS TESTS PASARON'
