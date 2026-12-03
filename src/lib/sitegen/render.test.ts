@@ -1,0 +1,74 @@
+import { describe, expect, it } from 'vitest';
+import { pickNiche } from './niches';
+import { displayName, phoneDigits, renderSite, safeUrl } from './render';
+
+const base = {
+  name: 'Dental Artex Dentista en Guadalajara zona joyas del nilo',
+  category: 'Dentista', city: 'Guadalajara', address: 'Av. Manuel Acuña 3184',
+  phone: '+52 33 1283 6043', rating: 4.9, reviewCount: 249,
+  image: 'https://lh3.googleusercontent.com/x=w408', lat: 20.67, lng: -103.39,
+  hours: [[{ open: '09:00', close: '20:00' }], [], [], [], [], [{ open: '09:00', close: '14:00' }], null],
+};
+
+describe('pickNiche', () => {
+  it.each([
+    ['Dentista', 'dental'], ['Taller de reparación de automóviles', 'taller'], ['Restaurante', 'restaurante'],
+    ['Barbería', 'belleza'], ['Salón de belleza', 'belleza'], ['Gimnasio', 'gimnasio'], ['Veterinario', 'veterinaria'],
+    ['Abogado', 'legal'], ['Médico', 'salud'], ['Agencia inmobiliaria', 'inmobiliaria'], ['Cerrajero', 'hogar'],
+    ['Tienda de regalos', 'generico'],
+  ])('%s → %s', (cat, key) => {
+    expect(pickNiche([cat]).key).toBe(key);
+  });
+  it('usa las categorías adicionales si la principal no encaja', () => {
+    expect(pickNiche(['Tienda', 'Ortodoncista']).key).toBe('dental');
+  });
+});
+
+describe('renderSite', () => {
+  it('web completa con WhatsApp, llamada, horario, mapa y reseñas', () => {
+    const { html, niche } = renderSite(base);
+    expect(niche.key).toBe('dental');
+    expect(html).toContain('<title>Dental Artex Dentista · Dentista en Guadalajara</title>');
+    expect(html).toContain('https://wa.me/523312836043?text=');
+    expect(html).toContain('tel:+523312836043');
+    expect(html).toContain('249 reseñas en Google');
+    expect(html).toContain('<span>Domingo</span><span><span class="closed">Cerrado</span>');
+    expect(html).toContain('maps.google.com/maps?q=20.67,-103.39');
+    expect(html).not.toContain('<script');
+  });
+  it('escapa datos de Google (sin inyección de HTML ni javascript:)', () => {
+    const { html } = renderSite({ ...base, name: '<img src=x onerror=alert(1)>Evil', address: '"><script>alert(1)</script>', image: 'javascript:alert(1)' });
+    expect(html).not.toContain('<script>alert');
+    expect(html).not.toContain('<img src=x');
+    expect(html).not.toContain('javascript:');
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;Evil');
+  });
+  it('sin teléfono, foto, horario ni coordenadas sigue siendo una web válida', () => {
+    const { html } = renderSite({ name: 'Ferretería Don Pepe', category: 'Ferretería' });
+    expect(html).not.toContain('wa.me');
+    expect(html).not.toContain('class="hours"');
+    expect(html).toContain('hero-mono');
+    expect(html).toContain('Ferretería Don Pepe');
+  });
+  it('nicho forzado', () => {
+    expect(renderSite(base, { nicheKey: 'salud' }).niche.key).toBe('salud');
+  });
+});
+
+describe('helpers', () => {
+  it('displayName recorta el relleno SEO de Google', () => {
+    expect(displayName('Dental Artex Dentista en Guadalajara zona joyas')).toBe('Dental Artex Dentista');
+    expect(displayName('Taller Pérez - Frenos y Suspensión')).toBe('Taller Pérez');
+    expect(displayName('Café Luna')).toBe('Café Luna');
+    expect(displayName('Dentista Guadalajara - Dr. Víctor Martínez', 'Guadalajara')).toBe('Dr. Víctor Martínez');
+    expect(displayName('Dra. Manuela Castillo · Cirujano Maxilofacial', 'Quito')).toBe('Dra. Manuela Castillo');
+    expect(displayName('Bastianelli Dental - Dentista Quito', 'Quito')).toBe('Bastianelli Dental');
+    expect(displayName('Mecanico a domicilio Medellín', 'Medellín')).toBe('Mecanico a domicilio Medellín');
+  });
+  it('phoneDigits y safeUrl', () => {
+    expect(phoneDigits('+593 99 123 4567')).toBe('593991234567');
+    expect(phoneDigits('123')).toBeNull();
+    expect(safeUrl('data:text/html,x')).toBeNull();
+    expect(safeUrl('https://a.com/x')).toBe('https://a.com/x');
+  });
+});
