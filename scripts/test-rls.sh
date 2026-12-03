@@ -32,7 +32,7 @@ psql_local -c "set client_min_messages = warning; drop schema if exists public c
 # schema.sql hasta la marca de F1 = forma de prod previa a multi-workspace.
 sed '/^-- >>> F1 MULTI-WORKSPACE/,$d' "$ROOT/supabase/schema.sql" | psql_local >/dev/null 2>&1
 psql_local < "$ROOT/supabase/tests/seed_legacy.sql" >/dev/null
-for f in "$ROOT"/supabase/migrations/2026112*.sql; do
+for f in "$ROOT"/supabase/migrations/2026112*.sql "$ROOT"/supabase/migrations/202612*.sql; do
   psql_local < "$f" >/dev/null 2>&1 || psql_local < "$f"
   psql_local < "$f" >/dev/null 2>&1 || { echo "No idempotente: $f"; psql_local < "$f"; }
 done

@@ -326,5 +326,133 @@ do $$ begin
   raise notice 'PASS límites no editables por el cliente';
 end $$;
 
+-- ---------------------------------------------------------------------------
+-- Auditoría 2026-12-02
+-- ---------------------------------------------------------------------------
+-- (C) El rol NO sale de user_metadata: un signup con "role":"admin" es employee.
+reset role;
+do $$ begin
+  if (select role from public.profiles where id = 'e0000000-0000-4000-8000-000000000001') <> 'employee' then
+    raise exception 'FAIL: user_metadata.role dio admin'; end if;
+  if (select role from public.profiles where id = 'b0000000-0000-4000-8000-000000000001') <> 'admin' then
+    raise exception 'FAIL: el owner debe tener profiles.role admin'; end if;
+  raise notice 'PASS rol desde app_metadata';
+end $$;
+
+-- (B) Un admin (vendedor B, ascendido arriba) no puede tocar al owner.
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"b0000000-0000-4000-8000-000000000002","role":"authenticated"}';
+do $$
+declare n int;
+begin
+  update public.profiles set active = false where id = 'b0000000-0000-4000-8000-000000000001';
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FAIL: un admin desactivó al owner'; end if;
+  delete from public.profiles where id = 'b0000000-0000-4000-8000-000000000001';
+  get diagnostics n = row_count;
+  if n <> 0 then raise exception 'FAIL: un admin borró al owner'; end if;
+  update public.profiles set name = 'Yo admin' where id = 'b0000000-0000-4000-8000-000000000002';
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'FAIL: un admin debe poder editarse a sí mismo'; end if;
+  raise notice 'PASS admin no puede tocar al owner';
+end $$;
+-- El owner sí puede editar a su admin.
+set local request.jwt.claims = '{"sub":"b0000000-0000-4000-8000-000000000001","role":"authenticated"}';
+do $$
+declare n int;
+begin
+  update public.profiles set name = 'Admin B' where id = 'b0000000-0000-4000-8000-000000000002';
+  get diagnostics n = row_count;
+  if n <> 1 then raise exception 'FAIL: el owner debe poder editar a su admin'; end if;
+  -- (E) No puede averiguar membresías de otro workspace.
+  if public.is_user_in_workspace('00000000-0000-4000-8000-000000000001', 'a0000000-0000-4000-8000-000000000001') then
+    raise exception 'FAIL: is_user_in_workspace revela membresías ajenas'; end if;
+  begin
+    perform public.workspace_of_user('a0000000-0000-4000-8000-000000000001');
+    raise exception 'FAIL: authenticated llamó workspace_of_user';
+  exception when insufficient_privilege then null; end;
+  -- (A) Un cliente no puede crear campañas automáticas (usan nuestra key).
+  begin
+    insert into public.prospecting_campaigns (name, niche, location, owner_id, assigned_to, active)
+    values ('gratis', 'dentistas', 'Quito', 'b0000000-0000-4000-8000-000000000001', 'b0000000-0000-4000-8000-000000000001', true);
+    raise exception 'FAIL: un cliente creó una campaña automática';
+  exception when insufficient_privilege then null; end;
+  begin
+    perform public.monid_reserve('b0000000-0000-4000-8000-00000000000b', null, 'x', 'p', 'e', 0, false);
+    raise exception 'FAIL: authenticated llamó monid_reserve';
+  exception when insufficient_privilege then null; end;
+  raise notice 'PASS owner, helpers, campañas y RPCs de Monid';
+end $$;
+
+-- (D) Límite de usuarios + (F) reserva atómica + (G) búsquedas ligadas.
+reset role;
+set local role service_role;
+set local request.jwt.claims = '{"role":"service_role"}';
+do $$
+declare r uuid; s record; k text[];
+begin
+  if (select max_members from public.workspaces where id = 'b0000000-0000-4000-8000-00000000000b') <> 3 then
+    raise exception 'FAIL: max_members por defecto 3'; end if;
+  if (select max_members from public.workspaces where is_platform) is not null then
+    raise exception 'FAIL: plataforma sin límite de usuarios'; end if;
+
+  -- Presupuesto de B: tope 5, gastado 5.10 (bloque 7) → ya no se reserva.
+  update public.workspaces set monid_cap_usd = 6 where id = 'b0000000-0000-4000-8000-00000000000b';
+  r := public.monid_reserve('b0000000-0000-4000-8000-00000000000b', null, 'search', 'apify', '/m', 0.5, true);
+  if r is null then raise exception 'FAIL: 5.10 + 0.5 <= 6 debe reservar'; end if;
+  if public.monid_reserve('b0000000-0000-4000-8000-00000000000b', null, 'search', 'apify', '/m', 0.5, true) is not null then
+    raise exception 'FAIL: 5.60 + 0.5 > 6 no debe reservar (la reserva cuenta como gasto)'; end if;
+  if public.monid_reserve('b0000000-0000-4000-8000-00000000000b', null, 'search', 'apify', '/m', 0.5, false) is null then
+    raise exception 'FAIL: con key propia (sin enforce) siempre reserva'; end if;
+  perform public.monid_settle(r, 0.1, 'run-1', 'final');
+  if (select cost_usd from public.monid_usage where id = r) <> 0.1 then raise exception 'FAIL: settle no puso el costo real'; end if;
+  perform public.monid_settle(r, 9, 'run-1', 'final');
+  if (select cost_usd from public.monid_usage where id = r) <> 0.1 then raise exception 'FAIL: settle doble'; end if;
+
+  -- Límites atómicos: B ya lleva 68 leads hoy y 2 búsquedas.
+  select * into s from public.monid_search_begin('b0000000-0000-4000-8000-00000000000b', null, 'orchestrate', 50, true);
+  if s.granted <> 32 or s.search_id is null then raise exception 'FAIL: debe recortar a 32 (quedan 32), dio %', s.granted; end if;
+  perform public.monid_search_finish(s.search_id, 2, '[{"key":"a.com"},{"key":"b.com"}]', array['a.com','b.com']);
+  if (select leads from public.monid_searches where id = s.search_id) <> 2 then raise exception 'FAIL: finish no ajustó leads'; end if;
+  k := public.monid_search_claim(s.search_id, 'b0000000-0000-4000-8000-00000000000b', array['a.com','inventado.com','a.com']);
+  if k <> array['a.com'] then raise exception 'FAIL: claim debe aceptar solo targets propios, dio %', k; end if;
+  k := public.monid_search_claim(s.search_id, 'b0000000-0000-4000-8000-00000000000b', array['a.com','b.com']);
+  if k <> array['b.com'] then raise exception 'FAIL: un target se enriquece una sola vez, dio %', k; end if;
+  if cardinality(public.monid_search_claim(s.search_id, '00000000-0000-4000-8000-000000000001', array['a.com'])) <> 0 then
+    raise exception 'FAIL: otro workspace reclamó targets de B'; end if;
+  if not public.monid_search_finalize(s.search_id, 'b0000000-0000-4000-8000-00000000000b') then raise exception 'FAIL: finalize'; end if;
+  if public.monid_search_finalize(s.search_id, 'b0000000-0000-4000-8000-00000000000b') then raise exception 'FAIL: finalize doble'; end if;
+
+  -- Acción suelta: gasta leads pero no cuenta como búsqueda por hora.
+  insert into public.monid_searches (workspace_id, action, leads)
+  select 'b0000000-0000-4000-8000-00000000000b', 'search', 0 from generate_series(1, 7);
+  select * into s from public.monid_search_begin('b0000000-0000-4000-8000-00000000000b', null, 'reveal', 1, false);
+  if s.granted <> 1 then raise exception 'FAIL: acción suelta bloqueada por el límite horario'; end if;
+  select * into s from public.monid_search_begin('b0000000-0000-4000-8000-00000000000b', null, 'search', 5, true);
+  if s.reason <> 'hourly' then raise exception 'FAIL: 10 búsquedas/hora no bloqueó, dio %', s.reason; end if;
+  update public.workspaces set searches_per_hour = null where id = 'b0000000-0000-4000-8000-00000000000b';
+  insert into public.monid_searches (workspace_id, action, leads) values ('b0000000-0000-4000-8000-00000000000b', 'search', 1000);
+  select * into s from public.monid_search_begin('b0000000-0000-4000-8000-00000000000b', null, 'search', 5, true);
+  if s.reason <> 'daily' then raise exception 'FAIL: límite diario no bloqueó, dio %', s.reason; end if;
+  raise notice 'PASS reserva atómica y búsquedas ligadas';
+end $$;
+
+-- (D) La 4.ª alta en B (tiene 2 + 1) falla por el límite de usuarios.
+reset role;
+insert into auth.users (id, email, raw_user_meta_data, raw_app_meta_data, aud, role) values
+  ('b0000000-0000-4000-8000-000000000003', 'tercero@b.test', '{}',
+   '{"workspace_id":"b0000000-0000-4000-8000-00000000000b"}', 'authenticated', 'authenticated');
+do $$ begin
+  begin
+    insert into auth.users (id, email, raw_user_meta_data, raw_app_meta_data, aud, role) values
+      ('b0000000-0000-4000-8000-000000000004', 'cuarto@b.test', '{}',
+       '{"workspace_id":"b0000000-0000-4000-8000-00000000000b"}', 'authenticated', 'authenticated');
+    raise exception 'FAIL: se pasó el límite de 3 usuarios';
+  exception when raise_exception then
+    if sqlerrm not like 'seat_limit%' then raise; end if;
+  end;
+  raise notice 'PASS límite de usuarios por workspace';
+end $$;
+
 rollback;
 \echo 'RLS: TODOS LOS TESTS PASARON'
