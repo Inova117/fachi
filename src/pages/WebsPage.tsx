@@ -53,6 +53,7 @@ export function WebsPage() {
     await navigator.clipboard.writeText(previewUrl(p.slug)).catch(() => undefined);
     setCopied(p.id);
     setTimeout(() => setCopied(null), 1500);
+    if (!p.sentAt) markSent(p.id).then(load).catch(() => undefined);
   }
 
   function followUp(p: SitePreview) {

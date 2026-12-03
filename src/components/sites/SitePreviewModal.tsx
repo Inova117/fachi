@@ -77,6 +77,10 @@ export function SitePreviewModal({ data, placeId = null, onClose }: {
     await navigator.clipboard.writeText(what === 'link' ? link! : message).catch(() => undefined);
     setCopied(what);
     setTimeout(() => setCopied(null), 1500);
+    // Copiar = lo va a enviar por otro lado: cuenta como enviada.
+    if (saved && !saved.sentAt) {
+      markSent(saved.id).then(() => setSaved({ ...saved, sentAt: new Date().toISOString() })).catch(() => undefined);
+    }
   }
 
   function sendWhatsApp() {
