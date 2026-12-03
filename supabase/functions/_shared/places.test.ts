@@ -87,6 +87,17 @@ describe('mapMapsRow', () => {
     expect(p.hours?.[6]).toBeNull();
     expect(p.hours?.[1]).toEqual([]);
   });
+  it('formato SerpApi (respaldo de Treg) no pierde foto, nota ni categoría', () => {
+    const p = mapMapsRow({
+      title: 'Talleres Siamotors', rating: 4.7, reviews: 56, phone: '099 257 6718', type: 'Taller mecánico',
+      types: ['Taller mecánico', 'Mecánico'], thumbnail: 'https://lh3.googleusercontent.com/t', place_id: 'ChIJx',
+      data_cid: '987', gps_coordinates: { latitude: -0.2, longitude: -78.5 }, website: 'https://siamotors.ec',
+    });
+    expect(p).toMatchObject({
+      rating: 4.7, reviewCount: 56, type: 'Taller mecánico', image: 'https://lh3.googleusercontent.com/t',
+      lat: -0.2, lng: -78.5, webStatus: 'own', mapsUrl: 'https://maps.google.com/?cid=987',
+    });
+  });
   it('fila mínima no revienta', () => {
     expect(mapMapsRow({ title: 'X' })).toMatchObject({ company: 'X', webStatus: 'none', hours: null, rating: null });
   });

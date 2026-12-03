@@ -167,31 +167,37 @@ export function cleanCity(city: string | null): string | null {
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
 const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
 
-/** Fila de Google Maps (formato DataForSEO, el que devuelve treg.google.serp.maps). */
+/**
+ * Fila de Google Maps → Place. Acepta el formato de DataForSEO (el preferido:
+ * rating {value, votes_count}, main_image, category…) y el de SerpApi (rating
+ * número, reviews, thumbnail, type/types, gps_coordinates), que Treg usa de
+ * respaldo: así no se pierden foto, calificación ni categoría.
+ */
 export function mapMapsRow(row: Record<string, unknown>): Place {
-  const rating = (row.rating ?? {}) as { value?: unknown; votes_count?: unknown };
+  const ratingObj = (row.rating && typeof row.rating === 'object' ? row.rating : {}) as { value?: unknown; votes_count?: unknown };
   const info = (row.address_info ?? {}) as { city?: unknown };
-  const web = classifyWeb(str(row.url) ?? str(row.domain));
-  const cats = [str(row.category), ...((Array.isArray(row.additional_categories) ? row.additional_categories : []) as unknown[]).map(str)]
-    .filter((x): x is string => !!x);
-  const placeId = str(row.place_id) ?? str(row.cid);
-  const cid = str(row.cid);
+  const gps = (row.gps_coordinates ?? {}) as { latitude?: unknown; longitude?: unknown };
+  const web = classifyWeb(str(row.url) ?? str(row.website) ?? str(row.domain));
+  const extra = (Array.isArray(row.additional_categories) ? row.additional_categories : Array.isArray(row.types) ? row.types : []) as unknown[];
+  const cats = [str(row.category) ?? str(row.type), ...extra.map(str)].filter((x): x is string => !!x);
+  const placeId = str(row.place_id) ?? str(row.cid) ?? str(row.data_cid);
+  const cid = str(row.cid) ?? str(row.data_cid);
   return {
     placeId,
     company: str(row.title) ?? str(row.original_title),
     address: str(row.address) ?? str(row.snippet),
     city: cleanCity(str(info.city)),
-    rating: num(rating.value),
-    reviewCount: num(rating.votes_count),
+    rating: num(ratingObj.value) ?? num(row.rating),
+    reviewCount: num(ratingObj.votes_count) ?? num(row.reviews),
     type: cats[0] ?? null,
     categories: [...new Set(cats)],
     ...web,
     phone: str(row.phone),
     claimed: typeof row.is_claimed === 'boolean' ? row.is_claimed : null,
-    image: str(row.main_image),
+    image: str(row.main_image) ?? str(row.thumbnail),
     photos: num(row.total_photos),
-    lat: num(row.latitude),
-    lng: num(row.longitude),
+    lat: num(row.latitude) ?? num(gps.latitude),
+    lng: num(row.longitude) ?? num(gps.longitude),
     hours: parseHours(row.work_hours),
     mapsUrl: cid ? `https://maps.google.com/?cid=${encodeURIComponent(cid)}` : null,
   };

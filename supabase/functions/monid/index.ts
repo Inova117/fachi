@@ -277,7 +277,7 @@ const TREG_TIMEOUT_MS = 45_000;
  * rige el tope del workspace aunque tenga key propia de Monid.
  * null = Treg no respondió con datos (el llamador decide el respaldo).
  */
-async function tregCall(tool: string, body: unknown, maxCostUsd: number): Promise<{ output: Record<string, unknown>; costUsd: number } | null> {
+async function tregCall(tool: string, body: unknown, maxCostUsd: number, extraHeaders: Record<string, string> = {}): Promise<{ output: Record<string, unknown>; costUsd: number } | null> {
   if (!TREG_TOKEN) return null;
   const sc = currentScope();
   const reservation = await reserveMonidRun(sc.admin, sc.ctx, {
@@ -289,7 +289,7 @@ async function tregCall(tool: string, body: unknown, maxCostUsd: number): Promis
   try {
     resp = await fetch(`https://treg.to/call/${tool}`, {
       method: 'POST',
-      headers: { 'X-Treg-Token': TREG_TOKEN, 'X-Treg-Route-Max-Cost': String(maxCostUsd), 'Content-Type': 'application/json' },
+      headers: { 'X-Treg-Token': TREG_TOKEN, 'X-Treg-Route-Max-Cost': String(maxCostUsd), 'Content-Type': 'application/json', ...extraHeaders },
       body: JSON.stringify(body),
       signal: AbortSignal.timeout(TREG_TIMEOUT_MS),
     });
@@ -312,9 +312,11 @@ async function tregCall(tool: string, body: unknown, maxCostUsd: number): Promis
 async function searchMapsTreg(businessType: string, location: string, limit: number) {
   // País de la ciudad buscada (Medellín → co); si no se reconoce, el del workspace.
   const country = countryFromLocation(location) ?? countryCode(currentScope().ctx.country);
+  // DataForSEO: ~100 negocios con foto, nota y categoría por $0.002. Sin
+  // preferencia, Treg a veces cae en SerpApi ($0.015, 20 resultados).
   const r = await tregCall(TREG_MAPS_TOOL, {
     q: `${businessType} en ${location}`, country, language: 'es',
-  }, TREG_MAX_COST_USD);
+  }, TREG_MAX_COST_USD, { 'X-Treg-Route-Prefer': 'dataforseo' });
   if (!r || !Array.isArray(r.output.places)) return null;
   const fallbackCity = cleanCity(location.split(',')[0]?.trim() || null);
   const places = (r.output.places as Record<string, unknown>[])
