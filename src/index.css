@@ -16,7 +16,23 @@
   body {
     @apply bg-surface-100 text-surface-800 antialiased;
     margin: 0;
-    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+    font-size: 15px;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  :focus-visible {
+    outline: 2px solid theme('colors.brand.600');
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.01ms !important;
+      transition-duration: 0.01ms !important;
+    }
   }
 
   /* Thin, unobtrusive scrollbars */
@@ -38,7 +54,13 @@
 
 @layer components {
   .card {
-    @apply rounded-xl border border-surface-200 bg-white shadow-card;
+    @apply rounded-xl border border-surface-200 bg-white;
+  }
+
+  /* Títulos con carácter de letrero: solo en títulos de página y cifras. */
+  .display {
+    @apply font-display font-bold tracking-tight text-surface-900;
+    font-variation-settings: 'opsz' 48;
   }
 
   .input {
@@ -47,16 +69,20 @@
   }
 
   .label {
-    @apply mb-1.5 block text-xs font-medium uppercase tracking-wide text-surface-500;
+    @apply mb-1.5 block text-[13px] font-medium text-surface-600;
   }
 
   .btn {
-    @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium
+    @apply inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-sm font-semibold
       transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-offset-2
       disabled:cursor-not-allowed disabled:opacity-50;
   }
   .btn-primary {
-    @apply btn bg-brand-600 text-white hover:bg-brand-700 focus-visible:ring-brand-500;
+    @apply btn bg-brand-600 text-white hover:bg-brand-700 active:bg-brand-800 focus-visible:ring-brand-500;
+  }
+  /* Marquesina: la acción que hace plata en esta pantalla (una por vista). */
+  .btn-signal {
+    @apply btn bg-signal-400 text-surface-900 hover:bg-signal-300 active:bg-signal-500 focus-visible:ring-signal-500;
   }
   .btn-secondary {
     @apply btn border border-surface-300 bg-white text-surface-700 hover:bg-surface-50
@@ -66,7 +92,7 @@
     @apply btn text-surface-600 hover:bg-surface-100 focus-visible:ring-surface-400;
   }
   .btn-danger {
-    @apply btn bg-caliente text-white hover:bg-red-600 focus-visible:ring-red-400;
+    @apply btn bg-ladrillo text-white hover:bg-red-700 focus-visible:ring-red-400;
   }
 
   .badge {

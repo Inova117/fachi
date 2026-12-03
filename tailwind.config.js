@@ -4,35 +4,50 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Brand — Zerion Studio
+        // ── Identidad "calle" ────────────────────────────────────────────
+        // brand  = verde HOJA (acciones) → 900 es PIZARRA (el pizarrón de
+        //          menú de las fondas): menú lateral y tinta de marca.
         brand: {
-          50: '#eef2ff',
-          100: '#e0e7ff',
-          200: '#c7d2fe',
-          300: '#a5b4fc',
-          400: '#818cf8',
-          500: '#6366f1',
-          600: '#4f46e5',
-          700: '#4338ca',
-          800: '#3730a3',
-          900: '#312e81',
-          950: '#1e1b4b',
+          50: '#eef8f2',
+          100: '#d6eee0',
+          200: '#aedcc2',
+          300: '#7cc29e',
+          400: '#4aa57a',
+          500: '#2c8c61',
+          600: '#1e7a52',
+          700: '#186244',
+          800: '#154f38',
+          900: '#123a2e',
+          950: '#0a231b',
         },
-        // Neutral surface scale (slate-ish, tuned for a calm minimal UI)
+        // surface = neutros con un toque verde (papel frío, no crema).
         surface: {
           0: '#ffffff',
-          50: '#f8fafc',
-          100: '#f1f5f9',
-          200: '#e2e8f0',
-          300: '#cbd5e1',
-          400: '#94a3b8',
-          500: '#64748b',
-          600: '#475569',
-          700: '#334155',
-          800: '#1e293b',
-          900: '#0f172a',
-          950: '#020617',
+          50: '#f7f9f7',
+          100: '#eef2ee',
+          200: '#dde4de',
+          300: '#c3cdc5',
+          400: '#8f9c93',
+          500: '#66736a',
+          600: '#4b574f',
+          700: '#364039',
+          800: '#232b26',
+          900: '#18211d',
+          950: '#0d1310',
         },
+        // signal = amarillo MARQUESINA: solo para lo que importa
+        // ("la vio", "la quiere", plata). Texto encima: surface-900.
+        signal: {
+          50: '#fff8e6',
+          100: '#ffefc2',
+          200: '#ffe08a',
+          300: '#ffd15c',
+          400: '#ffc53d',
+          500: '#f2a900',
+          600: '#c98600',
+          700: '#8a5a00',
+        },
+        ladrillo: '#c2412d',
         // Lead temperature semantics
         frio: '#3b82f6',
         tibio: '#f59e0b',
@@ -47,16 +62,20 @@ export default {
         reactivacion: '#14b8a6',
       },
       fontFamily: {
-        sans: ['Inter', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
+        sans: ['"Instrument Sans"', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
+        display: ['"Bricolage Grotesque"', '"Instrument Sans"', 'system-ui', 'sans-serif'],
       },
       boxShadow: {
-        card: '0 1px 2px 0 rgb(15 23 42 / 0.04), 0 1px 3px 0 rgb(15 23 42 / 0.06)',
-        'card-hover': '0 4px 12px -2px rgb(15 23 42 / 0.10), 0 2px 6px -2px rgb(15 23 42 / 0.06)',
-        pop: '0 10px 30px -5px rgb(15 23 42 / 0.18)',
+        // Bordes antes que sombras: la sombra queda para lo que flota.
+        card: '0 1px 0 0 rgb(24 33 29 / 0.04)',
+        'card-hover': '0 6px 16px -8px rgb(24 33 29 / 0.18)',
+        pop: '0 18px 40px -12px rgb(13 19 16 / 0.35)',
       },
       borderRadius: {
+        // Un radio por jerarquía: controles 10px, contenedores 14px, hojas 20px.
+        lg: '0.625rem',
         xl: '0.875rem',
-        '2xl': '1.125rem',
+        '2xl': '1.25rem',
       },
       keyframes: {
         'fade-in': {
