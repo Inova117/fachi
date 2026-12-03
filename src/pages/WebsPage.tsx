@@ -7,12 +7,17 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatDistanceToNow } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { Copy, Eye, ExternalLink, Flame, Globe, Loader2, MessageCircle, Send, Trash2, Zap } from 'lucide-react';
+import { Copy, Eye, ExternalLink, Flame, Globe, Hand, Loader2, MessageCircle, Phone, Send, Trash2, Zap } from 'lucide-react';
 import { AppLayout } from '../components/layout/AppLayout';
 import { useAuth } from '../context/AuthContext';
 import { cn } from '../lib/utils';
 import { followUpMessage, whatsappLink } from '../lib/sitegen/outreach';
-import { deletePreview, listPreviews, markSent, previewUrl, type SitePreview } from '../services/sitePreviewsService';
+import {
+  deletePreview, listPreviews, listRequests, markSent, previewUrl, setRequestStatus,
+  type SitePreview, type SiteRequest,
+} from '../services/sitePreviewsService';
+import { OfferCard } from '../components/sites/OfferCard';
+import { whatsappDigits } from '../lib/locale';
 
 const HOT_MS = 24 * 60 * 60 * 1000;
 const ago = (iso: string) => formatDistanceToNow(new Date(iso), { addSuffix: true, locale: es });
@@ -22,10 +27,13 @@ export function WebsPage() {
   const [items, setItems] = useState<SitePreview[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState<string | null>(null);
+  const [requests, setRequests] = useState<SiteRequest[]>([]);
 
   const load = useCallback(async () => {
     try {
-      setItems(await listPreviews());
+      const [previews, reqs] = await Promise.all([listPreviews(), listRequests()]);
+      setItems(previews);
+      setRequests(reqs);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudieron cargar las webs.');
@@ -46,8 +54,25 @@ export function WebsPage() {
       sent: list.filter((p) => p.sentAt).length,
       opened: list.filter((p) => p.views > 0).length,
       hot: list.filter((p) => p.lastViewedAt && now - new Date(p.lastViewedAt).getTime() < HOT_MS).length,
+      wanted: list.filter((p) => p.requests > 0).length,
     };
   }, [items]);
+  const byPreview = useMemo(() => new Map((items ?? []).map((p) => [p.id, p])), [items]);
+  const openRequests = requests.filter((r) => r.status === 'new' || r.status === 'contacted');
+
+  async function updateStatus(r: SiteRequest, status: SiteRequest['status']) {
+    setRequests((list) => list.map((x) => (x.id === r.id ? { ...x, status } : x)));
+    await setRequestStatus(r.id, status).catch((e) => setError(e instanceof Error ? e.message : 'No se pudo actualizar.'));
+  }
+
+  function replyWhatsApp(r: SiteRequest) {
+    const p = byPreview.get(r.previewId);
+    const first = r.name.split(/\s+/)[0];
+    const me = user?.name?.split(/\s+/)[0];
+    const text = `Hola ${first} 👋${me ? ` Soy ${me}.` : ''} Vi que te gustó la página web${p ? ` de ${p.businessName}` : ''}. ¿Te cuento cómo la dejamos funcionando esta semana?`;
+    window.open(`https://wa.me/${whatsappDigits(r.phone)}?text=${encodeURIComponent(text)}`, '_blank', 'noopener');
+    if (r.status === 'new') void updateStatus(r, 'contacted');
+  }
 
   async function copyLink(p: SitePreview) {
     await navigator.clipboard.writeText(previewUrl(p.slug)).catch(() => undefined);
@@ -75,9 +100,56 @@ export function WebsPage() {
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Stat label="Webs creadas" value={stats.total} />
           <Stat label="Enviadas" value={stats.sent} />
-          <Stat label="Las abrieron" value={stats.opened} sub={stats.sent ? `${Math.round((stats.opened / stats.sent) * 100)}% de las enviadas` : undefined} />
-          <Stat label="Vistas en 24 h" value={stats.hot} hot={stats.hot > 0} />
+          <Stat label="Las abrieron" value={stats.opened} sub={stats.sent ? `${Math.round((stats.opened / stats.sent) * 100)}% de las enviadas` : stats.hot ? `${stats.hot} en las últimas 24 h` : undefined} />
+          <Stat label="Pidieron su web" value={stats.wanted} hot={stats.wanted > 0} />
         </div>
+
+        {user && <OfferCard userId={user.id} />}
+
+        {openRequests.length > 0 && (
+          <section className="overflow-hidden rounded-xl border border-green-200 bg-green-50/60">
+            <p className="flex items-center gap-2 border-b border-green-200 px-4 py-2.5 text-sm font-semibold text-green-900">
+              <Hand className="h-4 w-4" /> Quieren su web — contáctalos hoy
+            </p>
+            <ul className="divide-y divide-green-100">
+              {openRequests.map((r) => {
+                const p = byPreview.get(r.previewId);
+                return (
+                  <li key={r.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
+                    <div className="min-w-0 flex-1">
+                      <p className="text-sm font-semibold text-surface-900">
+                        {r.name} quiere su web{p ? <span className="font-normal text-surface-600"> · {p.businessName}</span> : null}
+                      </p>
+                      <p className="mt-0.5 text-xs text-surface-600">
+                        {r.phone} · {ago(r.createdAt)}{r.status === 'contacted' && <span className="ml-1 font-medium text-green-700">· contactado</span>}
+                      </p>
+                      {r.message && <p className="mt-1 text-xs italic text-surface-700">“{r.message}”</p>}
+                    </div>
+                    <div className="flex flex-none flex-wrap items-center gap-1.5">
+                      <a href={`tel:+${whatsappDigits(r.phone)}`} onClick={() => r.status === 'new' && void updateStatus(r, 'contacted')} className="inline-flex items-center gap-1.5 rounded-lg bg-brand-600 px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-brand-700">
+                        <Phone className="h-3.5 w-3.5" /> Llamar
+                      </a>
+                      <button type="button" onClick={() => replyWhatsApp(r)} className="inline-flex items-center gap-1.5 rounded-lg bg-[#25d366] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#1fb857]">
+                        <MessageCircle className="h-3.5 w-3.5" /> WhatsApp
+                      </button>
+                      <select
+                        value={r.status}
+                        onChange={(e) => void updateStatus(r, e.target.value as SiteRequest['status'])}
+                        className="rounded-lg border border-surface-200 bg-white px-2 py-1.5 text-xs text-surface-700"
+                        aria-label="Estado"
+                      >
+                        <option value="new">Nuevo</option>
+                        <option value="contacted">Contactado</option>
+                        <option value="won">Ganado 🎉</option>
+                        <option value="lost">No le interesó</option>
+                      </select>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+        )}
 
         {error && <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
 
@@ -116,6 +188,7 @@ export function WebsPage() {
                         <span className="text-surface-400">Sin enviar · creada {ago(p.createdAt)}</span>
                       )}
                       <span className="inline-flex items-center gap-1"><Eye className="h-3.5 w-3.5" /> {p.views} {p.views === 1 ? 'visita' : 'visitas'}</span>
+                      {p.requests > 0 && <span className="inline-flex items-center gap-1 font-semibold text-green-700"><Hand className="h-3.5 w-3.5" /> La pidió</span>}
                     </p>
                   </div>
                   <div className="flex flex-none items-center gap-1">

@@ -21,23 +21,29 @@ export interface CountryConfig {
   exampleCity: string;
   /** Convierte dígitos en formato nacional a internacional (sin +), o null si no aplica. */
   nationalToIntl: (digits: string) => string | null;
+  /** Precio sugerido para una web de negocio local (pago único) y su hosting ANUAL, en `currency`. */
+  suggestedPrice: { once: number; hostingYearly: number };
 }
 
 export const COUNTRIES: Record<CountryName, CountryConfig> = {
   Ecuador: {
     dial: '593', currency: 'USD', exampleCity: 'Quito',
+    suggestedPrice: { once: 250, hostingYearly: 60 },
     nationalToIntl: (d) => (d.length === 10 && d.startsWith('09') ? `593${d.slice(1)}` : null),
   },
   México: {
     dial: '52', currency: 'MXN', exampleCity: 'Guadalajara',
+    suggestedPrice: { once: 4500, hostingYearly: 1200 },
     nationalToIntl: (d) => (d.length === 10 ? `52${d}` : null),
   },
   Colombia: {
     dial: '57', currency: 'COP', exampleCity: 'Medellín',
+    suggestedPrice: { once: 900000, hostingYearly: 240000 },
     nationalToIntl: (d) => (d.length === 10 && d.startsWith('3') ? `57${d}` : null),
   },
   Perú: {
     dial: '51', currency: 'PEN', exampleCity: 'Lima',
+    suggestedPrice: { once: 900, hostingYearly: 220 },
     nationalToIntl: (d) => (d.length === 9 && d.startsWith('9') ? `51${d}` : null),
   },
 };
