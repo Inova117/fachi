@@ -526,7 +526,10 @@ export function MonidPage() {
           )}
         </Section>
 
-        {/* 2/3. Clay + Apollo → personas */}
+        {/* 2/3. Clay + Apollo → personas: herramienta interna (jerga técnica y la
+            acción más cara de Monid) → solo el dueño de la plataforma. */}
+        {owner && (
+          <>
         <Section icon={Users} title="Prospección de personas" killed={owner ? 'Clay $349 · Apollo $49' : undefined}>
           <form onSubmit={runPeople} className="space-y-2">
             <div>
@@ -587,6 +590,8 @@ export function MonidPage() {
             </div>
           )}
         </Section>
+          </>
+        )}
 
         {/* 4. Hunter → emails */}
         <Section icon={Mail} title="Emails de empresa" killed={owner ? 'Hunter.io plan' : undefined}>
