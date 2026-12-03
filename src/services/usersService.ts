@@ -68,8 +68,10 @@ const supabaseUsersService: UsersService = {
   },
 
   async setActive(userId, active) {
-    const { error } = await supabase!.from('profiles').update({ active }).eq('id', userId);
+    const { data, error } = await supabase!.from('profiles').update({ active }).eq('id', userId).select('id');
     if (error) throw error;
+    // RLS (owner > admin > member): si no te toca, la fila no se actualiza.
+    if (!data?.length) throw new Error('Solo el dueño del espacio puede modificar a este usuario.');
   },
 
   async setPassword(userId, password) {

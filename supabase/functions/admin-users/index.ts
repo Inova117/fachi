@@ -47,6 +47,16 @@ Deno.serve(async (req) => {
   const action = body.action as string;
   // Ningún userId/reassignTo puede apuntar fuera del workspace del caller.
   const sameWs = (id: unknown) => typeof id === 'string' && isUserInWorkspace(admin, ctx.workspaceId, id);
+  // Jerarquía owner > admin > member (igual que la RLS can_manage_profile):
+  // el owner gestiona a todos; un admin, solo a sí mismo y a los members.
+  const roleOf = async (id: string): Promise<string | null> => {
+    const { data } = await admin.from('workspace_members').select('role')
+      .eq('workspace_id', ctx.workspaceId).eq('user_id', id).maybeSingle();
+    return (data?.role as string | undefined) ?? null;
+  };
+  const canManage = (targetId: string, targetRole: string | null) =>
+    targetRole !== null &&
+    (ctx.workspaceRole === 'owner' || targetRole === 'member' || targetId === ctx.userId);
 
   // 2) Dispatch.
   if (action === 'create') {
@@ -56,17 +66,34 @@ Deno.serve(async (req) => {
     if (!email || !password || password.length < 6) {
       return json({ error: 'Correo y contraseña (mín. 6) son obligatorios' }, 400);
     }
+    if (role === 'admin' && ctx.workspaceRole !== 'owner') {
+      return json({ error: 'Solo el dueño del espacio puede crear administradores' }, 403);
+    }
+    // Límite de usuarios del plan (la base lo vuelve a validar con bloqueo).
+    const [{ data: ws }, { count }] = await Promise.all([
+      admin.from('workspaces').select('max_members').eq('id', ctx.workspaceId).maybeSingle(),
+      admin.from('workspace_members').select('user_id', { count: 'exact', head: true }).eq('workspace_id', ctx.workspaceId),
+    ]);
+    const max = ws?.max_members as number | null | undefined;
+    if (max != null && (count ?? 0) >= max) {
+      return json({ error: `Tu plan permite ${max} usuarios. Elimina uno o escríbenos para ampliarlo.`, code: 'seat_limit' }, 403);
+    }
     const avatar_color = AVATAR_COLORS[Math.floor(Math.random() * AVATAR_COLORS.length)];
     const { data: created, error } = await admin.auth.admin.createUser({
       email,
       password,
       email_confirm: true,
-      user_metadata: { name, role, avatar_color }, // the DB trigger builds the profile from this
-      // app_metadata solo lo escribe service_role: el trigger lo usa para
-      // meter al usuario en el workspace del admin (el usuario no lo puede falsear).
-      app_metadata: { workspace_id: ctx.workspaceId },
+      user_metadata: { name, avatar_color }, // nombre/color: datos no sensibles
+      // app_metadata solo lo escribe service_role: el trigger toma de aquí el
+      // workspace y el ROL (user_metadata lo puede editar el propio usuario).
+      app_metadata: { workspace_id: ctx.workspaceId, role },
     });
-    if (error) return json({ error: error.message }, 400);
+    if (error) {
+      const seat = /seat_limit|database error/i.test(error.message);
+      return json(seat
+        ? { error: 'No se pudo crear: llegaste al límite de usuarios de tu plan.', code: 'seat_limit' }
+        : { error: error.message }, seat ? 403 : 400);
+    }
     // Return the profile the trigger just created (keeps the client's shape).
     const { data: prof } = await admin.from('profiles').select('*').eq('id', created.user.id).single();
     return json({ user: prof }, 201);
@@ -75,7 +102,12 @@ Deno.serve(async (req) => {
   if (action === 'set-password') {
     const { userId, password } = body;
     if (!userId || !password || password.length < 6) return json({ error: 'Datos inválidos' }, 400);
-    if (!(await sameWs(userId))) return json({ error: 'Ese usuario no es de tu equipo' }, 403);
+    if (typeof userId !== 'string') return json({ error: 'Datos inválidos' }, 400);
+    const targetRole = await roleOf(userId);
+    if (targetRole === null) return json({ error: 'Ese usuario no es de tu equipo' }, 403);
+    if (!canManage(userId, targetRole)) {
+      return json({ error: 'Solo el dueño del espacio puede cambiar la contraseña de un administrador' }, 403);
+    }
     const { error } = await admin.auth.admin.updateUserById(userId, { password });
     if (error) return json({ error: error.message }, 400);
     return json({ ok: true });
@@ -85,16 +117,17 @@ Deno.serve(async (req) => {
     const { userId, reassignTo } = body;
     if (!userId) return json({ error: 'userId requerido' }, 400);
     if (userId === ctx.userId) return json({ error: 'No puedes eliminar tu propia cuenta' }, 400);
-    if (!(await sameWs(userId))) return json({ error: 'Ese usuario no es de tu equipo' }, 403);
+    if (typeof userId !== 'string') return json({ error: 'userId inválido' }, 400);
+    const targetRole = await roleOf(userId);
+    if (targetRole === null) return json({ error: 'Ese usuario no es de tu equipo' }, 403);
     if (reassignTo && !(await sameWs(reassignTo))) return json({ error: 'Solo puedes reasignar a alguien de tu equipo' }, 403);
-    const { data: target } = await admin.from('workspace_members').select('role')
-      .eq('workspace_id', ctx.workspaceId).eq('user_id', userId).maybeSingle();
-    if (target?.role === 'owner') return json({ error: 'No puedes eliminar al dueño del espacio' }, 403);
+    if (targetRole === 'owner') return json({ error: 'No puedes eliminar al dueño del espacio' }, 403);
+    if (!canManage(userId, targetRole)) return json({ error: 'Solo el dueño del espacio puede eliminar administradores' }, 403);
     // Reassign this user's rows FIRST (service_role) so deleting the profile can't
     // violate the assigned_to FK; then delete the auth user. (#16)
     if (reassignTo) {
-      await admin.from('leads').update({ assigned_to: reassignTo }).eq('assigned_to', userId);
-      await admin.from('tasks').update({ assigned_to: reassignTo }).eq('assigned_to', userId);
+      await admin.from('leads').update({ assigned_to: reassignTo }).eq('assigned_to', userId).eq('workspace_id', ctx.workspaceId);
+      await admin.from('tasks').update({ assigned_to: reassignTo }).eq('assigned_to', userId).eq('workspace_id', ctx.workspaceId);
     }
     const { error } = await admin.auth.admin.deleteUser(userId);
     if (error) return json({ error: error.message }, 400);
