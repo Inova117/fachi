@@ -257,3 +257,32 @@ export async function monidOrchestrate(
     leads: (f.leads ?? []) as OrchestrateLead[],
   };
 }
+// ---------------------------------------------------------------------------
+// WEB PERSONALIZADA — reseñas reales + textos a medida (IA) para UN negocio.
+// ---------------------------------------------------------------------------
+export interface SiteContent {
+  reviews: Array<{ author: string; rating: number; text: string; date: string | null }>;
+  copy: {
+    heroTitle: string; heroText: string; highlights: string[];
+    services: Array<{ title: string; text: string }>;
+    aboutTitle: string; aboutText: string; finalTitle: string;
+  } | null;
+}
+
+const siteContentCache = new Map<string, Promise<SiteContent>>();
+
+/** Cacheado por negocio durante la sesión: reabrir la vista previa no vuelve a cobrar. */
+export function monidSiteContent(input: {
+  placeId: string; name: string; category?: string | null; city?: string | null;
+  nicheLabel: string; rating?: number | null; reviewCount?: number | null;
+}): Promise<SiteContent> {
+  const hit = siteContentCache.get(input.placeId);
+  if (hit) return hit;
+  const p = invoke('site-content', input).then((r) => ({
+    reviews: (r.reviews as SiteContent['reviews']) ?? [],
+    copy: (r.copy as SiteContent['copy']) ?? null,
+  }));
+  siteContentCache.set(input.placeId, p);
+  p.catch(() => siteContentCache.delete(input.placeId));
+  return p;
+}

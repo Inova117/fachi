@@ -26,6 +26,17 @@ export interface SiteData {
   profileUrl?: string | null;
   /** Presencia web actual (no se pinta; elige el mensaje de WhatsApp). */
   webStatus?: 'own' | 'profile' | 'none' | null;
+  /** Textos escritos por la IA para ESTE negocio; si faltan, se usa la plantilla del nicho. */
+  copy?: SiteCopy | null;
+  /** Reseñas reales de Google (4-5★) para la sección de testimonios. */
+  reviews?: SiteReview[] | null;
+}
+
+export interface SiteReview { author: string; rating: number; text: string; date?: string | null }
+export interface SiteCopy {
+  heroTitle?: string; heroText?: string; highlights?: string[];
+  services?: Array<{ title: string; text: string }>;
+  aboutTitle?: string; aboutText?: string; finalTitle?: string;
 }
 
 export interface RenderOptions {
@@ -128,6 +139,25 @@ export function renderSite(data: SiteData, opts: RenderOptions = {}): { html: st
   const category = (data.category ?? niche.label).trim();
   const vars = { name: esc(name), city: esc(city), category: esc(category) };
   const t = (s: string) => fill(esc(s), vars);
+  // Textos: los de la IA (escapados, nunca como plantilla) o los del nicho.
+  const c = data.copy ?? null;
+  const pick = (ai: string | undefined, tpl: string) => (ai && ai.trim() ? esc(ai.trim()) : t(tpl));
+  const txt = {
+    heroTitle: pick(c?.heroTitle, niche.heroTitle),
+    heroText: pick(c?.heroText, niche.heroText),
+    aboutTitle: pick(c?.aboutTitle, niche.aboutTitle),
+    aboutText: pick(c?.aboutText, niche.aboutText),
+    finalTitle: pick(c?.finalTitle, niche.finalTitle),
+    highlights: c?.highlights && c.highlights.filter(Boolean).length >= 3
+      ? c.highlights.slice(0, 3).map((h) => esc(h))
+      : niche.highlights.map((h) => t(h)),
+    services: c?.services && c.services.length >= 3
+      ? c.services.slice(0, 6).map((x) => ({ title: esc(x.title), text: esc(x.text) }))
+      : niche.services.map((x) => ({ title: t(x.title), text: t(x.text) })),
+  };
+  const reviewsList = (data.reviews ?? [])
+    .filter((r) => r && typeof r.text === 'string' && r.text.trim() && r.rating >= 4)
+    .slice(0, 3);
 
   const digits = phoneDigits(data.phone);
   const wa = digits ? `https://wa.me/${digits}?text=${encodeURIComponent(niche.waMessage)}` : null;
@@ -155,13 +185,19 @@ export function renderSite(data: SiteData, opts: RenderOptions = {}): { html: st
     ? `<div class="hero-img"><img src="${esc(image)}" alt="${esc(name)}" referrerpolicy="no-referrer" loading="eager"></div>`
     : `<div class="hero-img hero-mono"><span>${esc(initials(name))}</span></div>`;
 
-  const services = niche.services
-    .map((s) => `<article class="card"><div class="card-ico">${svg('check', 18)}</div><h3>${t(s.title)}</h3><p>${t(s.text)}</p></article>`)
+  const services = txt.services
+    .map((x) => `<article class="card"><div class="card-ico">${svg('check', 18)}</div><h3>${x.title}</h3><p>${x.text}</p></article>`)
     .join('');
+  const testimonials = reviewsList.length
+    ? `<section id="opiniones" class="reviews"><div class="wrap">
+  <div class="sec-head"><p class="kicker">Opiniones</p><h2>Lo que dicen nuestros clientes</h2></div>
+  <div class="rv-grid">${reviewsList.map((r) => `<figure class="rv"><div class="rv-stars">${svg('star', 16, ' class="star"').repeat(Math.max(1, Math.min(5, Math.round(r.rating))))}</div><blockquote>“${esc(r.text)}”</blockquote><figcaption>${esc(r.author)} · Google</figcaption></figure>`).join('')}</div>
+</div></section>`
+    : '';
 
   const proof = rating && reviews && rating >= 4 && reviews >= 10
     ? `<div class="proof"><div class="proof-num">${rating.toFixed(1)}</div><div class="proof-stars">${svg('star', 18, ' class="star"').repeat(5)}</div><p>${reviews.toLocaleString('es')} personas nos calificaron en Google</p></div>`
-    : `<div class="proof"><div class="proof-num">${esc(initials(name))}</div><p>${t(niche.highlights[0])}</p></div>`;
+    : `<div class="proof"><div class="proof-num">${esc(initials(name))}</div><p>${txt.highlights[0]}</p></div>`;
 
   const contactBlock = `
     <div class="visit">
@@ -181,11 +217,11 @@ export function renderSite(data: SiteData, opts: RenderOptions = {}): { html: st
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${esc(name)} · ${esc(category)} en ${esc(city)}</title>
-<meta name="description" content="${t(niche.heroText)}">
+<meta name="description" content="${txt.heroText}">
 ${opts.preview ? '<meta name="robots" content="noindex, nofollow">' : ''}
 <meta property="og:type" content="website">
 <meta property="og:title" content="${esc(name)} · ${esc(category)} en ${esc(city)}">
-<meta property="og:description" content="${t(niche.heroTitle)}. ${t(niche.heroText)}">
+<meta property="og:description" content="${txt.heroTitle}. ${txt.heroText}">
 ${image ? `<meta property="og:image" content="${esc(image)}">` : ''}
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
@@ -243,6 +279,12 @@ h2{font-size:clamp(28px,3.6vw,40px);line-height:1.15;letter-spacing:-.02em;font-
 .proof-num{font-size:64px;font-weight:800;color:var(--p);line-height:1;letter-spacing:-.03em}
 .proof-stars{display:flex;justify-content:center;gap:2px;margin:12px 0}
 .proof p{color:var(--mut)}
+.reviews{padding-top:0}
+.rv-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:20px}
+.rv{border:1px solid var(--line);border-radius:20px;padding:24px;background:#fff;display:flex;flex-direction:column;gap:12px}
+.rv-stars{display:flex;gap:2px}
+.rv blockquote{font-size:16px;color:var(--ink);line-height:1.55;flex:1}
+.rv figcaption{font-size:14px;color:var(--mut);font-weight:600}
 .visit{display:grid;grid-template-columns:1fr 1.3fr;gap:24px}
 .visit .box:only-child{grid-column:1/-1}
 .box{border:1px solid var(--line);border-radius:20px;padding:28px}
@@ -269,7 +311,7 @@ footer{padding:48px 0;color:var(--mut);font-size:14px}
 @media (max-width:900px){
   .hero{padding:40px 0 56px}.hero-grid,.about-grid,.visit{grid-template-columns:1fr;gap:32px}
   .hero-img{order:-1;aspect-ratio:16/10;border-radius:20px}.grid{grid-template-columns:1fr 1fr}
-  .nav-links{display:none}.strip ul{grid-template-columns:1fr}section{padding:64px 0}
+  .nav-links{display:none}.rv-grid{grid-template-columns:1fr}.strip ul{grid-template-columns:1fr}section{padding:64px 0}
 }
 @media (max-width:560px){.grid{grid-template-columns:1fr;gap:12px}.card{display:grid;grid-template-columns:40px 1fr;column-gap:14px;padding:18px}.card-ico{grid-row:span 2;margin:0}.card h3{font-size:16px;margin:0 0 2px}.card p{font-size:14px}.lead{font-size:16px}.ctas .btn{flex:1}.nav .btn-sm{display:none}.final{margin:0 12px;padding:48px 20px}}
 </style>
@@ -286,8 +328,8 @@ ${opts.preview ? `<div class="pv-bar">Vista previa de la nueva página web de <s
 <div class="hero"><div class="wrap hero-grid">
   <div>
     <span class="eyebrow">${t(niche.eyebrow)}</span>
-    <h1>${t(niche.heroTitle)}</h1>
-    <p class="lead">${t(niche.heroText)}</p>
+    <h1>${txt.heroTitle}</h1>
+    <p class="lead">${txt.heroText}</p>
     <div class="ctas">${ctaPrimary}${ctaCall}</div>
     ${ratingBadge}
   </div>
@@ -295,7 +337,7 @@ ${opts.preview ? `<div class="pv-bar">Vista previa de la nueva página web de <s
 </div></div>
 
 <div class="strip"><div class="wrap"><ul>
-  ${niche.highlights.map((h) => `<li><i>${svg('check', 18)}</i>${t(h)}</li>`).join('')}
+  ${txt.highlights.map((h) => `<li><i>${svg('check', 18)}</i>${h}</li>`).join('')}
 </ul></div></div>
 
 <section id="servicios"><div class="wrap">
@@ -304,9 +346,11 @@ ${opts.preview ? `<div class="pv-bar">Vista previa de la nueva página web de <s
 </div></section>
 
 <section id="nosotros" class="about"><div class="wrap about-grid">
-  <div><p class="kicker">Nosotros</p><h2>${t(niche.aboutTitle)}</h2><p class="txt">${t(niche.aboutText)}</p></div>
+  <div><p class="kicker">Nosotros</p><h2>${txt.aboutTitle}</h2><p class="txt">${txt.aboutText}</p></div>
   ${proof}
 </div></section>
+
+${testimonials}
 
 <section id="visitanos"><div class="wrap">
   <div class="sec-head"><p class="kicker">Visítanos</p><h2>Te esperamos en ${esc(city)}</h2></div>
@@ -314,7 +358,7 @@ ${opts.preview ? `<div class="pv-bar">Vista previa de la nueva página web de <s
 </div></section>
 
 <div class="final">
-  <h2>${t(niche.finalTitle)}</h2>
+  <h2>${txt.finalTitle}</h2>
   <p>${wa ? 'Escríbenos por WhatsApp y te respondemos en minutos.' : 'Visítanos o llámanos, será un gusto atenderte.'}</p>
   <div class="ctas">${ctaPrimary}${ctaCall}</div>
 </div>

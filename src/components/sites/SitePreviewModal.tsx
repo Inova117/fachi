@@ -1,19 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Copy, Download, Link2, Loader2, MessageCircle, Monitor, Send, Smartphone, X } from 'lucide-react';
+import { Check, Copy, Download, Link2, Loader2, MessageCircle, Monitor, Send, Smartphone, Sparkles, X } from 'lucide-react';
 import { cn } from '../../lib/utils';
 import { renderSite, type SiteData } from '../../lib/sitegen/render';
 import { NICHES, GENERIC_NICHE } from '../../lib/sitegen/niches';
 import { outreachMessage, whatsappLink } from '../../lib/sitegen/outreach';
 import { markSent, previewUrl, savePreview, type SitePreview } from '../../services/sitePreviewsService';
 import { useAuth } from '../../context/AuthContext';
+import { monidSiteContent } from '../../v2/monid';
+import { pickNiche } from '../../lib/sitegen/niches';
 
 /**
  * Vista previa de la web generada para un negocio + envío al dueño.
  * La web se pinta en un iframe con sandbox SIN scripts (el HTML generado no
  * lleva JS): aunque un dato de Google trajera código, no se ejecuta.
  */
-export function SitePreviewModal({ data, placeId = null, onClose }: {
+export function SitePreviewModal({ data: baseData, placeId = null, onClose }: {
   data: SiteData | null;
   placeId?: string | null;
   onClose: () => void;
@@ -26,21 +28,40 @@ export function SitePreviewModal({ data, placeId = null, onClose }: {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState('');
   const [copied, setCopied] = useState<'link' | 'msg' | null>(null);
+  // Personalización (reseñas reales + textos IA): llega unos segundos después.
+  const [enhanced, setEnhanced] = useState<SiteData | null>(null);
+  const [aiState, setAiState] = useState<'idle' | 'loading' | 'done' | 'reviews' | 'failed'>('idle');
+  const data = enhanced ?? baseData;
 
   // onClose suele llegar inline: se guarda en un ref para no re-suscribir en cada render.
   const onCloseRef = useRef(onClose);
   useEffect(() => { onCloseRef.current = onClose; });
   useEffect(() => {
-    setNicheKey(undefined); setSaved(null); setError(null); setMessage(''); setCopied(null);
-  }, [data]);
+    setNicheKey(undefined); setSaved(null); setError(null); setMessage(''); setCopied(null); setEnhanced(null);
+    if (!baseData || !placeId) { setAiState('idle'); return; }
+    let alive = true;
+    setAiState('loading');
+    monidSiteContent({
+      placeId, name: baseData.name, category: baseData.category, city: baseData.city,
+      nicheLabel: pickNiche([baseData.category, ...(baseData.categories ?? [])]).label,
+      rating: baseData.rating, reviewCount: baseData.reviewCount,
+    })
+      .then((c) => {
+        if (!alive) return;
+        if (c.copy || c.reviews.length) setEnhanced({ ...baseData, copy: c.copy, reviews: c.reviews });
+        setAiState(c.copy ? 'done' : c.reviews.length ? 'reviews' : 'failed');
+      })
+      .catch(() => { if (alive) setAiState('failed'); });
+    return () => { alive = false; };
+  }, [baseData, placeId]);
   useEffect(() => {
-    if (!data) return;
+    if (!baseData) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onCloseRef.current(); };
     window.addEventListener('keydown', onKey);
     const prev = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => { window.removeEventListener('keydown', onKey); document.body.style.overflow = prev; };
-  }, [data]);
+  }, [baseData]);
 
   const site = useMemo(() => (data ? renderSite(data, { nicheKey }) : null), [data, nicheKey]);
   if (!data || !site) return null;
@@ -94,7 +115,17 @@ export function SitePreviewModal({ data, placeId = null, onClose }: {
       <div className="flex flex-wrap items-center gap-2 border-b border-white/10 bg-surface-900 px-4 py-3 text-white">
         <div className="mr-auto min-w-0">
           <p className="truncate text-sm font-semibold">Web para {data.name}</p>
-          <p className="text-xs text-white/60">Hecha con sus datos reales de Google. Así la verá el dueño.</p>
+          <p className="flex items-center gap-1.5 text-xs text-white/60">
+            {aiState === 'loading' ? (
+              <><Loader2 className="h-3 w-3 animate-spin" /> Personalizando con IA y sus reseñas reales…</>
+            ) : aiState === 'done' ? (
+              <><Sparkles className="h-3 w-3 text-amber-300" /> Textos a medida y reseñas reales de sus clientes.</>
+            ) : aiState === 'reviews' ? (
+              <><Sparkles className="h-3 w-3 text-amber-300" /> Con reseñas reales de sus clientes en Google.</>
+            ) : (
+              <>Hecha con sus datos reales de Google. Así la verá el dueño.</>
+            )}
+          </p>
         </div>
         <select
           value={nicheKey ?? site.niche.key}
@@ -144,7 +175,7 @@ export function SitePreviewModal({ data, placeId = null, onClose }: {
               <p className="mt-1 text-xs text-surface-500">
                 Crea un link con esta web. Cuando el dueño lo abra, te avisamos en <span className="font-medium">Webs enviadas</span>.
               </p>
-              <button type="button" onClick={createLink} disabled={saving} className="btn-primary mt-3 w-full justify-center">
+              <button type="button" onClick={createLink} disabled={saving || aiState === 'loading'} className="btn-primary mt-3 w-full justify-center">
                 {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Link2 className="h-4 w-4" />}
                 Crear link para enviar
               </button>

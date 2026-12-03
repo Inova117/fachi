@@ -57,6 +57,31 @@ describe('renderSite', () => {
     expect(html).toContain('<meta property="og:image" content="https://lh3.googleusercontent.com/x=w408">');
     expect(renderSite(base).html).not.toContain('noindex');
   });
+  it('usa los textos de la IA (escapados) y muestra testimonios reales', () => {
+    const { html } = renderSite({
+      ...base,
+      copy: {
+        heroTitle: 'El dentista que <b>te</b> escucha', heroText: 'Atención sin prisas.',
+        highlights: ['Paciencia', 'Claridad', 'Puntualidad'],
+        services: [{ title: 'Limpieza', text: 'x' }, { title: 'Ortodoncia', text: 'y' }, { title: 'Implantes', text: 'z' }],
+        aboutTitle: 'Somos Artex', aboutText: 'Texto', finalTitle: '¿Agendamos?',
+      },
+      reviews: [{ author: 'Sergio G.', rating: 5, text: 'Muy honesto <script>x</script>' }, { author: 'Ana', rating: 3, text: 'meh' }],
+    });
+    expect(html).toContain('<h1>El dentista que &lt;b&gt;te&lt;/b&gt; escucha</h1>');
+    expect(html).toContain('<h3>Ortodoncia</h3>');
+    expect(html).not.toContain('Brackets y alineadores');
+    expect(html).toContain('Lo que dicen nuestros clientes');
+    expect(html).toContain('Sergio G. · Google');
+    expect(html).not.toContain('<script>x');
+    expect(html).not.toContain('meh');
+  });
+  it('copy incompleto cae a la plantilla del nicho', () => {
+    const { html } = renderSite({ ...base, copy: { heroTitle: '', services: [{ title: 'Solo uno', text: 'x' }] } });
+    expect(html).toContain('Tu sonrisa, en las mejores manos');
+    expect(html).toContain('Brackets y alineadores');
+    expect(html).not.toContain('Lo que dicen nuestros clientes');
+  });
   it('nicho forzado', () => {
     expect(renderSite(base, { nicheKey: 'salud' }).niche.key).toBe('salud');
   });
