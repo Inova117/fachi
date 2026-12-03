@@ -19,9 +19,10 @@
 // Secret:  supabase secrets set CRON_SECRET=<random>
 // ============================================================================
 
-const VERSION = '2026-08-17.1';
+const VERSION = '2026-12-02.1-platform-only';
 
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient, type SupabaseClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { safeFetch } from '../_shared/safeFetch.ts';
 import { normalizeDomain, normalizePhone, isSocialUrl } from '../_shared/normalize.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
@@ -37,6 +38,17 @@ const CORS = {
 };
 
 const FETCH_TIMEOUT_MS = 10_000;
+
+/** Workspace de plataforma; se resuelve al inicio de cada request (es constante). */
+let PLATFORM_WS = '';
+
+function timingSafeEqual(a: string, b: string): boolean {
+  const ea = new TextEncoder().encode(a);
+  const eb = new TextEncoder().encode(b);
+  let diff = ea.length ^ eb.length;
+  for (let i = 0; i < Math.max(ea.length, eb.length); i++) diff |= (ea[i] ?? 0) ^ (eb[i] ?? 0);
+  return diff === 0;
+}
 
 // --- bloque puro de análisis (COPIA de analyze-site, paridad) ---------------
 // analyze-pure-begin
@@ -262,13 +274,8 @@ function nextTargetPure(cityOrder, nicheOrder, sat) {
 
 // --- análisis de una web -----------------------------------------------------
 async function fetchWithTimeout(url: string): Promise<Response> {
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
-  try {
-    return await fetch(url, { redirect: 'follow', signal: ctrl.signal });
-  } finally {
-    clearTimeout(t);
-  }
+  // safeFetch: solo webs públicas (anti-SSRF), DNS y redirecciones re-validadas.
+  return await safeFetch(url, FETCH_TIMEOUT_MS);
 }
 
 async function analyzeSite(rawUrl: string): Promise<Record<string, unknown>> {
@@ -380,7 +387,7 @@ function segmentOf(website: string | null): string {
 }
 
 // --- ejecución de una campaña ------------------------------------------------
-async function runCampaign(admin: ReturnType<typeof createClient>, campaign: Record<string, unknown>): Promise<Record<string, unknown>> {
+async function runCampaign(admin: SupabaseClient, campaign: Record<string, unknown>): Promise<Record<string, unknown>> {
   const name = String(campaign.name || `${campaign.niche} · ${campaign.location}`);
   if (!APIFY_TOKEN) return { name, error: 'APIFY_TOKEN no configurado' };
 
@@ -420,9 +427,9 @@ async function runCampaign(admin: ReturnType<typeof createClient>, campaign: Rec
   const placeIdCsv = batchPlaceIds.length ? batchPlaceIds.join(',') : '__none__';
 
   const [discByPlace, leadByPlace, leadByPhone] = await Promise.all([
-    admin.from('lead_discoveries').select('place_id').in('place_id', inList(batchPlaceIds)),
-    admin.from('leads').select('enrichment').filter('enrichment->>placeId', 'in', `(${placeIdCsv})`),
-    admin.from('leads').select('phone').in('phone', inList(batchPhones)),
+    admin.from('lead_discoveries').select('place_id').eq('workspace_id', PLATFORM_WS).in('place_id', inList(batchPlaceIds)),
+    admin.from('leads').select('enrichment').eq('workspace_id', PLATFORM_WS).filter('enrichment->>placeId', 'in', `(${placeIdCsv})`),
+    admin.from('leads').select('phone').eq('workspace_id', PLATFORM_WS).in('phone', inList(batchPhones)),
   ]);
 
   const seenIds = new Set<string>();
@@ -485,6 +492,7 @@ async function runCampaign(admin: ReturnType<typeof createClient>, campaign: Rec
     // Persistir discovery (dedupe por place_id).
     const { error: dErr } = await admin.from('lead_discoveries').upsert(
       {
+        workspace_id: PLATFORM_WS,
         place_id: placeId,
         discovered_by: String(campaign.ownerId ?? ''),
         assigned_to: String(campaign.assignedTo ?? ''),
@@ -517,6 +525,7 @@ async function runCampaign(admin: ReturnType<typeof createClient>, campaign: Rec
         service: offer,
         value: 0, mrr: 0, position: 0,
         assigned_to: String(campaign.assignedTo ?? ''),
+        workspace_id: PLATFORM_WS,
         enrichment,
       });
       if (!lErr) created++;
@@ -541,11 +550,11 @@ function cityKeyFromName(name: string | null | undefined): string | null {
 
 const DEMOS_SET = new Set(['demo-enviada', 'negociando', 'cliente', 'reactivacion']);
 
-async function decideAndRun(admin: ReturnType<typeof createClient>): Promise<Record<string, unknown>> {
+async function decideAndRun(admin: SupabaseClient): Promise<Record<string, unknown>> {
   const cityOrder = [...CITIES_PURE].sort((a, b) => a.tier - b.tier).map((c) => c.key);
 
   // Feedback simple: ordenar nichos por conversión (cliente/demo/contactado).
-  const { data: leads } = await admin.from('leads').select('industry, temperature');
+  const { data: leads } = await admin.from('leads').select('industry, temperature').eq('workspace_id', PLATFORM_WS);
   const byNiche = new Map<string, { key: string; label: string; primary: string; clients: number; demos: number; contacted: number }>();
   for (const l of (leads ?? []) as Array<{ industry?: string; temperature?: string }>) {
     const n = nicheKeyOf(l.industry);
@@ -568,7 +577,7 @@ async function decideAndRun(admin: ReturnType<typeof createClient>): Promise<Rec
   ];
 
   // Saturación: extracted por nicho+ciudad desde lead_discoveries.
-  const { data: discs } = await admin.from('lead_discoveries').select('industry, enrichment');
+  const { data: discs } = await admin.from('lead_discoveries').select('industry, enrichment').eq('workspace_id', PLATFORM_WS);
   const raw: Record<string, { extracted: number; lastFound: number; lastDuplicates: number }> = {};
   for (const d of (discs ?? []) as Array<{ industry?: string; enrichment?: { city?: string } | null }>) {
     const n = nicheKeyOf(d.industry);
@@ -594,9 +603,11 @@ async function decideAndRun(admin: ReturnType<typeof createClient>): Promise<Rec
     ? `Elegí ${niche.label} en ${city.label}: nicho con mejor conversión no saturado.`
     : `Elegí ${niche.label} en ${city.label}: arranque en frío (sin datos de conversión), orden por defecto del catálogo (tier ${city.tier}).`;
 
-  // Asignar al primer admin activo.
-  const { data: owners } = await admin.from('profiles').select('id').eq('active', true).eq('role', 'admin').limit(1);
-  const assignedTo = String((owners?.[0] as { id?: string } | undefined)?.id ?? '');
+  // Asignar al owner de la PLATAFORMA (nunca a un admin de un cliente).
+  const { data: owners } = await admin.from('workspace_members').select('user_id')
+    .eq('workspace_id', PLATFORM_WS).eq('role', 'owner').limit(1);
+  const assignedTo = String((owners?.[0] as { user_id?: string } | undefined)?.user_id ?? '');
+  if (!assignedTo) return { decision: null, error: 'La plataforma no tiene owner' };
 
   const campaign = {
     niche: niche.label,
@@ -642,12 +653,22 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return json({ ok: true });
   if (req.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
 
-  // Autenticación por secreto compartido (solo el scheduler).
-  if (CRON_SECRET && req.headers.get('x-cron-secret') !== CRON_SECRET) {
+  // Autenticación por secreto compartido (solo el scheduler). Falla CERRADO:
+  // sin CRON_SECRET configurado nadie puede ejecutarla (usa nuestra key de Apify).
+  if (!CRON_SECRET) {
+    console.error('[run-campaign] CRON_SECRET no configurado: función deshabilitada');
+    return json({ error: 'No autorizado' }, 401);
+  }
+  if (!timingSafeEqual(req.headers.get('x-cron-secret') ?? '', CRON_SECRET)) {
     return json({ error: 'No autorizado' }, 401);
   }
 
   const admin = createClient(SUPABASE_URL, SERVICE_ROLE);
+  // Campañas automáticas = herramienta INTERNA de ZerionStudio: todo se limita
+  // al workspace de plataforma (los clientes no pueden crearlas por RLS).
+  const { data: platform } = await admin.from('workspaces').select('id').eq('is_platform', true).maybeSingle();
+  if (!platform?.id) return json({ error: 'Workspace de plataforma no encontrado' }, 500);
+  PLATFORM_WS = String(platform.id);
   const body = await req.json().catch(() => ({}));
   if (body.action === 'decide') return json(await decideAndRun(admin));
   if (body.action !== 'run') return json({ error: 'Acción desconocida' }, 400);
@@ -655,6 +676,7 @@ Deno.serve(async (req) => {
   const { data: campaigns, error: cErr } = await admin
     .from('prospecting_campaigns')
     .select('*')
+    .eq('workspace_id', PLATFORM_WS)
     .eq('active', true);
   if (cErr) return json({ error: cErr.message }, 500);
   if (!campaigns?.length) return json({ ran: 0, results: [] });

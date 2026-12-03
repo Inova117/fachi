@@ -32,7 +32,7 @@ const dFn = new Function(
   dBlock +
     '\nreturn { CITIES_PURE, NICHES_DECISION, nicheKeyOf, saturationPure, nextTargetPure };'
 );
-const { CITIES_PURE, NICHES_DECISION, nicheKeyOf, saturationPure, nextTargetPure } = dFn();
+const { CITIES_PURE, nicheKeyOf, saturationPure, nextTargetPure } = dFn();
 
 test('decision-pure: catálogo de ciudades (12, tier 1 = Quito/Guayaquil)', () => {
   assert.equal(CITIES_PURE.length, 12);

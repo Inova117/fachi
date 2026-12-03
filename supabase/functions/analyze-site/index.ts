@@ -19,10 +19,10 @@ const VERSION = '2026-08-16.1';
 
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { WorkspaceError, resolveCaller } from '../_shared/workspace.ts';
+import { safeFetch } from '../_shared/safeFetch.ts';
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL')!;
 const SERVICE_ROLE = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!;
-const ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY')!;
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -185,13 +185,8 @@ function offerPure(web, agent) {
 
 // --- análisis de una web -----------------------------------------------------
 async function fetchWithTimeout(url: string): Promise<Response> {
-  const ctrl = new AbortController();
-  const t = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
-  try {
-    return await fetch(url, { redirect: 'follow', signal: ctrl.signal });
-  } finally {
-    clearTimeout(t);
-  }
+  // safeFetch: solo webs públicas (anti-SSRF), DNS y redirecciones re-validadas.
+  return await safeFetch(url, FETCH_TIMEOUT_MS);
 }
 
 async function analyzeSite(rawUrl: string): Promise<Record<string, unknown>> {
@@ -332,7 +327,7 @@ Deno.serve(async (req) => {
     const { error: upErr } = await admin
       .from('lead_discoveries')
       .update({ enrichment: { ...prev, technical: it.technical, score: it.score, agentScore: it.agentScore, offer: it.offer } })
-      .eq('id', it.id);
+      .eq('id', it.id).eq('workspace_id', ctx.workspaceId);
     if (upErr) failed++;
     else analyzed++;
   }
