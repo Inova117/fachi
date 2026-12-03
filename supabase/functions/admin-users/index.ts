@@ -94,6 +94,16 @@ Deno.serve(async (req) => {
         ? { error: 'No se pudo crear: llegaste al límite de usuarios de tu plan.', code: 'seat_limit' }
         : { error: error.message }, seat ? 403 : 400);
     }
+    // createUser escribe app_metadata en un UPDATE posterior: la membresía la crea
+    // el trigger on_auth_user_app_metadata. Si no quedó, no dejamos una cuenta
+    // que no puede entrar: se borra y se informa.
+    const { data: member } = await admin.from('workspace_members').select('user_id')
+      .eq('workspace_id', ctx.workspaceId).eq('user_id', created.user.id).maybeSingle();
+    if (!member) {
+      await admin.auth.admin.deleteUser(created.user.id);
+      console.error('[admin-users] alta sin membresía, revertida', ctx.workspaceId, created.user.id);
+      return json({ error: 'No se pudo agregar el usuario a tu espacio. Intenta de nuevo.' }, 500);
+    }
     // Return the profile the trigger just created (keeps the client's shape).
     const { data: prof } = await admin.from('profiles').select('*').eq('id', created.user.id).single();
     return json({ user: prof }, 201);

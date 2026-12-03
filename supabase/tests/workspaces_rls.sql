@@ -454,5 +454,41 @@ do $$ begin
   raise notice 'PASS límite de usuarios por workspace';
 end $$;
 
+-- Alta como la hace auth.admin.createUser: INSERT sin workspace y luego UPDATE
+-- de app_metadata (bug real de prod, 2026-12-02).
+reset role;
+insert into public.workspaces (id, name) values ('c0000000-0000-4000-8000-00000000000c', 'Agencia C');
+insert into auth.users (id, email, raw_user_meta_data, raw_app_meta_data, aud, role) values
+  ('c0000000-0000-4000-8000-000000000001', 'admin@c.test', '{}', '{"provider":"email"}', 'authenticated', 'authenticated'),
+  ('c0000000-0000-4000-8000-000000000002', 'm1@c.test', '{}', '{"provider":"email"}', 'authenticated', 'authenticated'),
+  ('c0000000-0000-4000-8000-000000000003', 'm2@c.test', '{}', '{"provider":"email"}', 'authenticated', 'authenticated'),
+  ('c0000000-0000-4000-8000-000000000004', 'm3@c.test', '{}', '{"provider":"email"}', 'authenticated', 'authenticated');
+do $$ begin
+  update auth.users set raw_app_meta_data = raw_app_meta_data || '{"workspace_id":"c0000000-0000-4000-8000-00000000000c","role":"admin"}'
+   where id = 'c0000000-0000-4000-8000-000000000001';
+  if (select role from public.workspace_members where user_id = 'c0000000-0000-4000-8000-000000000001') <> 'admin' then
+    raise exception 'FAIL: el UPDATE de app_metadata no creó la membresía admin'; end if;
+  if (select role from public.profiles where id = 'c0000000-0000-4000-8000-000000000001') <> 'admin' then
+    raise exception 'FAIL: el perfil no quedó admin'; end if;
+  update auth.users set raw_app_meta_data = raw_app_meta_data || '{"workspace_id":"c0000000-0000-4000-8000-00000000000c"}'
+   where id in ('c0000000-0000-4000-8000-000000000002', 'c0000000-0000-4000-8000-000000000003');
+  if (select count(*) from public.workspace_members where workspace_id = 'c0000000-0000-4000-8000-00000000000c') <> 3 then
+    raise exception 'FAIL: deberían ser 3 miembros en C'; end if;
+  begin
+    update auth.users set raw_app_meta_data = raw_app_meta_data || '{"workspace_id":"c0000000-0000-4000-8000-00000000000c"}'
+     where id = 'c0000000-0000-4000-8000-000000000004';
+    raise exception 'FAIL: el alta por UPDATE se saltó el límite de usuarios';
+  exception when raise_exception then
+    if sqlerrm not like 'seat_limit%' then raise; end if;
+  end;
+  -- No sirve para mudarse: con workspace, cambiar app_metadata no lo mueve.
+  update auth.users set raw_app_meta_data = raw_app_meta_data || '{"workspace_id":"b0000000-0000-4000-8000-00000000000b"}'
+   where id = 'c0000000-0000-4000-8000-000000000002';
+  if (select workspace_id from public.workspace_members where user_id = 'c0000000-0000-4000-8000-000000000002')
+     <> 'c0000000-0000-4000-8000-00000000000c' then
+    raise exception 'FAIL: app_metadata movió al usuario de workspace'; end if;
+  raise notice 'PASS alta vía UPDATE de app_metadata (createUser)';
+end $$;
+
 rollback;
 \echo 'RLS: TODOS LOS TESTS PASARON'
