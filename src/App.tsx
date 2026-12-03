@@ -19,6 +19,8 @@ import { RoadmapPage } from './pages/RoadmapPage';
 import { ProspectosPage } from './pages/ProspectosPage';
 import { MonidPage } from './pages/MonidPage';
 import { WebsPage } from './pages/WebsPage';
+import { BuscarPage } from './pages/BuscarPage';
+import { InicioPage } from './pages/InicioPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
 /** Wraps the authenticated pages with the data provider (needs a logged-in user). */
@@ -44,7 +46,8 @@ export default function App() {
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
-          <Route path="/" element={<Private><DashboardPage /></Private>} />
+          <Route path="/" element={<Private><InicioPage /></Private>} />
+          <Route path="/crm" element={<Private><DashboardPage /></Private>} />
           <Route path="/hoy" element={<Private><HoyPage /></Private>} />
           {/* Lead Finder V1 (Apify): plan B interno, fuera del producto (usa Monid) */}
           <Route path="/lead-finder" element={<Private ownerOnly><LeadFinderPage /></Private>} />
@@ -60,8 +63,9 @@ export default function App() {
           <Route path="/roadmap" element={<Private ownerOnly><RoadmapPage /></Private>} />
           {/* Minero de Prospectos: sistema personal de outreach del fundador (solo él) */}
           <Route path="/prospectos" element={<Private ownerOnly><ProspectosPage /></Private>} />
-          {/* Monid V2: motor de búsqueda del producto ("Buscar clientes") */}
-          <Route path="/monid" element={<Private><MonidPage /></Private>} />
+          {/* Buscar negocios (producto) y las herramientas técnicas de Monid (solo plataforma) */}
+          <Route path="/monid" element={<Private><BuscarPage /></Private>} />
+          <Route path="/monid/avanzado" element={<Private ownerOnly><MonidPage /></Private>} />
           <Route path="/webs" element={<Private><WebsPage /></Private>} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
