@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useNavigate, Navigate, useLocation } from 'react-router-dom';
-import { Lock, Mail, ShieldCheck, Loader2 } from 'lucide-react';
+import { Lock, Mail, Loader2 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { USE_SUPABASE } from '../lib/supabaseClient';
 
@@ -33,64 +33,58 @@ export function LoginPage() {
     else navigate(from, { replace: true });
   }
 
+  // El ciclo real del producto: es una secuencia, por eso va numerado.
+  const steps = [
+    'Busca negocios sin página web en cualquier ciudad.',
+    'Muéstrale a cada uno su web, hecha con sus fotos y reseñas.',
+    'Cuando la abre, te avisamos. Si la quiere, te deja sus datos.',
+    'Cobra con tu propio link de pago.',
+  ];
+
   return (
-    <div className="grid min-h-full lg:grid-cols-2">
-      {/* Left — brand panel */}
-      <div className="relative hidden overflow-hidden bg-surface-900 lg:flex lg:flex-col lg:justify-between lg:p-12">
-        <div
-          className="pointer-events-none absolute inset-0 opacity-70"
-          style={{
-            background:
-              'radial-gradient(60% 50% at 20% 10%, rgba(99,102,241,.35), transparent), radial-gradient(50% 50% at 90% 90%, rgba(139,92,246,.30), transparent)',
-          }}
-        />
-        <div className="relative flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-brand-400 to-brand-600 text-base font-bold text-white">
-            Z
-          </div>
-          <span className="text-lg font-semibold text-white">Zerion CRM</span>
-        </div>
-        <div className="relative max-w-md">
-          <h2 className="text-3xl font-semibold leading-tight text-white">
-            El outreach de tu equipo, bajo control.
+    <div className="grid min-h-full bg-surface-100 lg:grid-cols-[1.05fr_1fr]">
+      <div className="relative hidden flex-col justify-between overflow-hidden bg-brand-900 p-12 text-white lg:flex">
+        <p className="font-display text-2xl font-extrabold tracking-tight">Zerion</p>
+        <div className="max-w-lg">
+          <h2 className="font-display text-[52px] font-extrabold leading-[1.02] tracking-tight">
+            Hazle la web antes de hablarle.
           </h2>
-          <p className="mt-4 text-surface-300">
-            Sigue a quién contactan, clasifica prospectos de frío a caliente y mide cuántos
-            terminan en reunión. Simple, claro y sin fricción.
-          </p>
+          <ol className="mt-10 space-y-4">
+            {steps.map((t, i) => (
+              <li key={t} className="flex items-baseline gap-4 text-lg text-brand-100/85">
+                <span className="w-6 flex-none font-display text-2xl font-extrabold text-signal-400">{i + 1}</span>
+                {t}
+              </li>
+            ))}
+          </ol>
         </div>
-        <div className="relative flex items-center gap-2 text-sm text-surface-400">
-          <ShieldCheck className="h-4 w-4" />
-          Acceso solo por invitación · las cuentas las crea el administrador
-        </div>
+        <p className="text-sm text-brand-100/50">Para freelancers y agencias que venden webs a negocios locales.</p>
       </div>
 
-      {/* Right — form */}
       <div className="flex items-center justify-center px-6 py-12">
         <div className="w-full max-w-sm">
-          <div className="mb-8 lg:hidden">
-            <div className="mb-3 flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-brand-500 to-brand-700 text-base font-bold text-white">
-              Z
-            </div>
+          <div className="mb-10 lg:hidden">
+            <p className="font-display text-2xl font-extrabold tracking-tight text-brand-900">Zerion</p>
+            <p className="mt-3 font-display text-3xl font-extrabold leading-tight tracking-tight text-surface-900">Hazle la web antes de hablarle.</p>
           </div>
-          <h1 className="text-2xl font-semibold text-surface-900">Iniciar sesión</h1>
-          <p className="mt-1 text-sm text-surface-500">
-            Entra con la cuenta que te asignó el administrador.
+          <h1 className="display text-2xl">Entra a tu cuenta</h1>
+          <p className="mt-1 text-sm text-surface-600">
+            Usa el correo y la contraseña de tu cuenta.
           </p>
 
-          <form onSubmit={onSubmit} className="mt-8 space-y-4">
+          <form onSubmit={onSubmit} className="mt-8 space-y-5">
             <div>
               <label className="label" htmlFor="email">
                 Correo
               </label>
               <div className="relative">
-                <Mail className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-surface-400" />
+                <Mail className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-surface-400" />
                 <input
                   id="email"
                   type="email"
                   autoComplete="email"
-                  className="input pl-9"
-                  placeholder="tu@zerionstudio.com"
+                  className="input h-12 pl-10 text-base"
+                  placeholder="tu@correo.com"
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   required
@@ -103,12 +97,12 @@ export function LoginPage() {
                 Contraseña
               </label>
               <div className="relative">
-                <Lock className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-surface-400" />
+                <Lock className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-surface-400" />
                 <input
                   id="password"
                   type="password"
                   autoComplete="current-password"
-                  className="input pl-9"
+                  className="input h-12 pl-10 text-base"
                   placeholder="••••••••"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -118,10 +112,10 @@ export function LoginPage() {
             </div>
 
             {error && (
-              <p className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-600">{error}</p>
+              <p className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800" role="alert">{error}</p>
             )}
 
-            <button type="submit" className="btn-primary w-full" disabled={loading}>
+            <button type="submit" className="btn-primary h-12 w-full text-base" disabled={loading}>
               {loading && <Loader2 className="h-4 w-4 animate-spin" />}
               {loading ? 'Entrando…' : 'Entrar'}
             </button>
