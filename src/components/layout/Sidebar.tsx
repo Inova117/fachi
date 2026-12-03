@@ -12,6 +12,7 @@ import {
   Map,
   Crosshair,
   Zap,
+  Send,
   LogOut,
   X,
 } from 'lucide-react';
@@ -42,6 +43,8 @@ const NAV: NavItem[] = [
   { to: '/hoy', label: 'Hoy', icon: CalendarDays },
   // Motor de búsqueda del producto: Monid (pasarela pay-per-use).
   { to: '/monid', label: 'Buscar clientes', icon: Zap },
+  // Webs de muestra enviadas y quién las abrió ("la vio hace 10 min").
+  { to: '/webs', label: 'Webs enviadas', icon: Send },
   { to: '/leads', label: 'Prospectos', icon: KanbanSquare },
   { to: '/tareas', label: 'Tareas', icon: CheckSquare },
   { to: '/actividad', label: 'Actividad', icon: ClipboardList },

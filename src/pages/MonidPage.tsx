@@ -169,7 +169,7 @@ export function MonidPage() {
   const [loc, setLoc] = useState('');
   const [places, setPlaces] = useState<MonidPlace[]>([]);
   const [onlyOpportunities, setOnlyOpportunities] = useState(true);
-  const [preview, setPreview] = useState<SiteData | null>(null);
+  const [preview, setPreview] = useState<{ data: SiteData; placeId: string | null } | null>(null);
   const [searchCost, setSearchCost] = useState<{ value: number; currency: string } | null>(null);
   const [searching, setSearching] = useState(false);
 
@@ -554,9 +554,13 @@ export function MonidPage() {
                         <button
                           type="button"
                           onClick={() => setPreview({
-                            name: p.company ?? 'Negocio', category: p.type, categories: p.categories, city: p.city ?? loc.split(',')[0],
-                            address: p.address, phone: p.phone, rating: p.rating, reviewCount: p.reviewCount, image: p.image,
-                            lat: p.lat, lng: p.lng, hours: p.hours, mapsUrl: p.mapsUrl, profileUrl: p.profileUrl,
+                            placeId: p.placeId,
+                            data: {
+                              name: p.company ?? 'Negocio', category: p.type, categories: p.categories, city: p.city ?? loc.split(',')[0],
+                              address: p.address, phone: p.phone, rating: p.rating, reviewCount: p.reviewCount, image: p.image,
+                              lat: p.lat, lng: p.lng, hours: p.hours, mapsUrl: p.mapsUrl, profileUrl: p.profileUrl,
+                              webStatus: p.webStatus ?? (p.website ? 'own' : 'none'),
+                            },
                           })}
                           className="mt-2 inline-flex items-center gap-1 rounded-md bg-brand-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-brand-700"
                         >
@@ -707,7 +711,7 @@ export function MonidPage() {
           )}
         </Section>
       </div>
-    <SitePreviewModal data={preview} onClose={() => setPreview(null)} />
+    <SitePreviewModal data={preview?.data ?? null} placeId={preview?.placeId ?? null} onClose={() => setPreview(null)} />
     </AppLayout>
   );
 }

@@ -18,6 +18,7 @@ import { TeamPage } from './pages/TeamPage';
 import { RoadmapPage } from './pages/RoadmapPage';
 import { ProspectosPage } from './pages/ProspectosPage';
 import { MonidPage } from './pages/MonidPage';
+import { WebsPage } from './pages/WebsPage';
 import { NotFoundPage } from './pages/NotFoundPage';
 
 /** Wraps the authenticated pages with the data provider (needs a logged-in user). */
@@ -61,6 +62,7 @@ export default function App() {
           <Route path="/prospectos" element={<Private ownerOnly><ProspectosPage /></Private>} />
           {/* Monid V2: motor de búsqueda del producto ("Buscar clientes") */}
           <Route path="/monid" element={<Private><MonidPage /></Private>} />
+          <Route path="/webs" element={<Private><WebsPage /></Private>} />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </BrowserRouter>
