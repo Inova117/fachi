@@ -17,13 +17,17 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const [user, setUser] = useState<User | null>(null);
+  const [user, setUserState] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
 
-  // País/moneda del workspace → formatos (WhatsApp, dinero) de toda la app.
-  useEffect(() => {
-    setActiveLocale(user?.workspace?.country, user?.workspace?.currency);
-  }, [user?.workspace?.country, user?.workspace?.currency]);
+  // País/moneda del workspace → formatos (WhatsApp, dinero, ejemplos). Se aplica
+  // ANTES de guardar el usuario: con un useEffect, la primera pantalla se
+  // pintaba con el país por defecto (Ecuador) porque los efectos del padre
+  // corren después del render de los hijos.
+  const setUser = (u: User | null) => {
+    setActiveLocale(u?.workspace?.country, u?.workspace?.currency);
+    setUserState(u);
+  };
 
   useEffect(() => {
     if (!USE_SUPABASE) ensureSeeded(); // only bootstrap the local mock, never in prod
