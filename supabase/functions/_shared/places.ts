@@ -1,0 +1,140 @@
+// ============================================================================
+// places — lógica PURA: fila de Google Maps (Treg / DataForSEO) → negocio del
+// producto. Sin APIs de Deno: la testea Vitest (places.test.ts) y la usa monid.
+// ============================================================================
+
+/** Presencia web del negocio: lo que decide si es un buen prospecto. */
+export type WebStatus = 'own' | 'profile' | 'none';
+
+export interface DayHours { open: string; close: string }
+/** Lunes=0 … domingo=6; null = cerrado; [] = sin datos. */
+export type WeekHours = Array<DayHours[] | null>;
+
+export interface Place {
+  placeId: string | null;
+  company: string | null;
+  address: string | null;
+  city: string | null;
+  rating: number | null;
+  reviewCount: number | null;
+  type: string | null;
+  categories: string[];
+  /** Web PROPIA (null si no tiene o si solo es un perfil de redes/directorio). */
+  website: string | null;
+  /** Perfil de redes o directorio que usa como "web" (Facebook, Instagram…). */
+  profileUrl: string | null;
+  webStatus: WebStatus;
+  phone: string | null;
+  /** ¿El dueño reclamó su ficha de Google? false = oportunidad de venta. */
+  claimed: boolean | null;
+  image: string | null;
+  photos: number | null;
+  lat: number | null;
+  lng: number | null;
+  hours: WeekHours | null;
+  mapsUrl: string | null;
+}
+
+/** Hosts que NO son una web propia: redes, link-in-bio y directorios. */
+const PROFILE_HOSTS = [
+  'facebook.com', 'fb.com', 'instagram.com', 'wa.me', 'whatsapp.com', 'api.whatsapp.com', 'linktr.ee',
+  'tiktok.com', 'youtube.com', 'x.com', 'twitter.com', 'linkedin.com', 'business.site', 'negocio.site',
+  'sites.google.com', 'g.page', 'goo.gl', 'maps.app.goo.gl', 'doctoralia', 'topdoctors', 'tripadvisor',
+  'rappi.', 'ubereats.', 'didi-food', 'pedidosya.', 'ifood.', 'booksy.com', 'fresha.com', 'treatwell',
+  'paginasamarillas', 'seccionamarilla', 'cylex', 'hotfrog', 'yelp.', 'foursquare.com', 'linkin.bio',
+  'beacons.ai', 'carrd.co', 'wixsite.com', 'blogspot.', 'wordpress.com', 'mercadolibre', 'mercadoshops',
+];
+
+export function classifyWeb(rawUrl: string | null | undefined): { webStatus: WebStatus; website: string | null; profileUrl: string | null } {
+  const raw = String(rawUrl ?? '').trim();
+  if (!raw) return { webStatus: 'none', website: null, profileUrl: null };
+  let url: URL;
+  try {
+    url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+  } catch {
+    return { webStatus: 'none', website: null, profileUrl: null };
+  }
+  const host = url.hostname.toLowerCase().replace(/^www\./, '');
+  const href = url.toString();
+  // 'facebook.com' = ese dominio o subdominio; 'rappi.' / 'doctoralia' = cualquier TLD.
+  const isProfile = PROFILE_HOSTS.some((h) =>
+    h.endsWith('.') || !h.includes('.') ? host.includes(h) : host === h || host.endsWith(`.${h}`));
+  if (isProfile) {
+    return { webStatus: 'profile', website: null, profileUrl: href };
+  }
+  return { webStatus: 'own', website: href, profileUrl: null };
+}
+
+/** País del workspace → código ISO que entiende el buscador. */
+export function countryCode(country: string | null | undefined): string {
+  const c = String(country ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+  const map: Record<string, string> = {
+    ecuador: 'ec', mexico: 'mx', colombia: 'co', peru: 'pe', chile: 'cl', argentina: 'ar',
+    bolivia: 'bo', paraguay: 'py', uruguay: 'uy', venezuela: 've', guatemala: 'gt', 'costa rica': 'cr',
+    panama: 'pa', 'republica dominicana': 'do', 'el salvador': 'sv', honduras: 'hn', nicaragua: 'ni',
+    espana: 'es', 'estados unidos': 'us',
+  };
+  return map[c] ?? (/^[a-z]{2}$/.test(c) ? c : 'ec');
+}
+
+const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
+const hhmm = (t: { hour?: number; minute?: number } | undefined) =>
+  t && typeof t.hour === 'number' ? `${String(t.hour).padStart(2, '0')}:${String(t.minute ?? 0).padStart(2, '0')}` : null;
+
+function parseHours(wh: unknown): WeekHours | null {
+  const tt = (wh as { timetable?: Record<string, unknown> } | null)?.timetable;
+  if (!tt || typeof tt !== 'object') return null;
+  const week: WeekHours = DAYS.map((d) => {
+    const slots = tt[d];
+    if (slots === null) return null;
+    if (!Array.isArray(slots)) return [];
+    return slots
+      .map((s) => {
+        const o = hhmm((s as { open?: { hour?: number; minute?: number } }).open);
+        const c = hhmm((s as { close?: { hour?: number; minute?: number } }).close);
+        return o && c ? { open: o, close: c } : null;
+      })
+      .filter((x): x is DayHours => x !== null);
+  });
+  return week.some((d) => d === null || d.length) ? week : null;
+}
+
+/** "Medellín, Laureles, Medellín" → "Medellín"; "Cercado De Arequipa" → "Arequipa". */
+export function cleanCity(city: string | null): string | null {
+  if (!city) return null;
+  const first = city.split(',')[0].trim().replace(/^cercado de\s+/i, '');
+  return first ? first.replace(/^\p{Ll}/u, (c) => c.toUpperCase()) : null;
+}
+
+const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const str = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : null);
+
+/** Fila de Google Maps (formato DataForSEO, el que devuelve treg.google.serp.maps). */
+export function mapMapsRow(row: Record<string, unknown>): Place {
+  const rating = (row.rating ?? {}) as { value?: unknown; votes_count?: unknown };
+  const info = (row.address_info ?? {}) as { city?: unknown };
+  const web = classifyWeb(str(row.url) ?? str(row.domain));
+  const cats = [str(row.category), ...((Array.isArray(row.additional_categories) ? row.additional_categories : []) as unknown[]).map(str)]
+    .filter((x): x is string => !!x);
+  const placeId = str(row.place_id) ?? str(row.cid);
+  const cid = str(row.cid);
+  return {
+    placeId,
+    company: str(row.title) ?? str(row.original_title),
+    address: str(row.address) ?? str(row.snippet),
+    city: cleanCity(str(info.city)),
+    rating: num(rating.value),
+    reviewCount: num(rating.votes_count),
+    type: cats[0] ?? null,
+    categories: [...new Set(cats)],
+    ...web,
+    phone: str(row.phone),
+    claimed: typeof row.is_claimed === 'boolean' ? row.is_claimed : null,
+    image: str(row.main_image),
+    photos: num(row.total_photos),
+    lat: num(row.latitude),
+    lng: num(row.longitude),
+    hours: parseHours(row.work_hours),
+    mapsUrl: cid ? `https://maps.google.com/?cid=${encodeURIComponent(cid)}` : null,
+  };
+}

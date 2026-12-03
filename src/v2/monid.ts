@@ -20,6 +20,20 @@ export interface MonidPlace {
   type?: string | null;
   website?: string | null;
   phone?: string | null;
+  // Buscador vía Treg (Google Maps completo):
+  city?: string | null;
+  categories?: string[];
+  /** own = web propia · profile = solo redes/directorio · none = nada. */
+  webStatus?: 'own' | 'profile' | 'none';
+  profileUrl?: string | null;
+  /** false = el dueño no reclamó su ficha de Google (otra oportunidad de venta). */
+  claimed?: boolean | null;
+  image?: string | null;
+  photos?: number | null;
+  lat?: number | null;
+  lng?: number | null;
+  hours?: Array<Array<{ open: string; close: string }> | null> | null;
+  mapsUrl?: string | null;
 }
 
 /** Señales de facturación enriquecidas via Monid (V2). */

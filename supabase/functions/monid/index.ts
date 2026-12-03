@@ -41,8 +41,9 @@ import {
   type CallerContext,
 } from '../_shared/workspace.ts';
 import { BUDGET_EXCEEDED_MESSAGE, estimateRunUsd, runCostUsd } from '../_shared/budget.ts';
+import { classifyWeb, countryCode, mapMapsRow, type Place } from '../_shared/places.ts';
 
-const VERSION = '2026-12-02.1-audit';
+const VERSION = '2026-12-03.1-treg-maps';
 
 // Contexto POR REQUEST (concurrencia segura dentro del mismo isolate).
 interface RequestScope {
@@ -224,7 +225,7 @@ interface MapsPlace {
   phoneNumber?: string;
 }
 
-async function searchMaps(businessType: string, location: string, limit: number) {
+async function searchMapsMonid(businessType: string, location: string, limit: number): Promise<{ places: Place[]; cost: MonidRun['cost'] | null }> {
   const run = await monidRun({
     provider: MAPS_PROVIDER,
     endpoint: MAPS_ENDPOINT,
@@ -239,22 +240,83 @@ async function searchMaps(businessType: string, location: string, limit: number)
   });
 
   const raw = Array.isArray(run.output) ? (run.output as MapsPlace[]) : [];
-  const places = raw
+  const places: Place[] = raw
     .filter((p) => p.placeId || p.cid || p.title)
     .slice(0, Math.min(limit, MAX_MAPS_RESULTS))
     .map((p) => ({
       placeId: p.placeId ?? p.cid ?? null,
       company: p.title ?? null,
       address: p.address ?? null,
+      city: null,
       rating: typeof p.rating === 'number' ? p.rating : null,
       reviewCount: typeof p.ratingCount === 'number' ? p.ratingCount : null,
       type: p.type ?? (Array.isArray(p.types) ? p.types[0] : null) ?? null,
-      website: p.website ?? null,
+      categories: Array.isArray(p.types) ? p.types : p.type ? [p.type] : [],
+      ...classifyWeb(p.website),
       phone: p.phoneNumber ?? null,
+      claimed: null, image: null, photos: null, lat: null, lng: null, hours: null, mapsUrl: null,
     }))
     .filter((p) => p.placeId && p.company);
 
   return { places, cost: run.cost ?? null };
+}
+
+// ---------------------------------------------------------------------------
+// BUSCADOR principal — Google Maps vía Treg (DataForSEO, ~$0.002 por ~100
+// negocios, 7-20 s). Monid queda de respaldo si Treg falla o no está configurado.
+// ---------------------------------------------------------------------------
+const TREG_TOKEN = Deno.env.get('TREG_TOKEN') ?? '';
+const TREG_MAPS_TOOL = 'treg.google.serp.maps';
+const TREG_MAX_COST_USD = 0.02;
+const TREG_TIMEOUT_MS = 45_000;
+
+/** null = Treg no respondió con datos (el llamador cae a Monid). */
+async function searchMapsTreg(businessType: string, location: string, limit: number) {
+  if (!TREG_TOKEN) return null;
+  const sc = currentScope();
+  // Es NUESTRA key: rige el tope del workspace aunque tenga key propia de Monid.
+  const reservation = await reserveMonidRun(sc.admin, sc.ctx, {
+    action: sc.action, provider: 'treg', endpoint: TREG_MAPS_TOOL,
+    estimateUsd: estimateRunUsd('treg', TREG_MAPS_TOOL), enforce: true,
+  });
+  if (!reservation) throw new BudgetExceededError();
+  let resp: Response;
+  try {
+    resp = await fetch(`https://treg.to/call/${TREG_MAPS_TOOL}`, {
+      method: 'POST',
+      headers: {
+        'X-Treg-Token': TREG_TOKEN,
+        'X-Treg-Route-Max-Cost': String(TREG_MAX_COST_USD),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ q: `${businessType} en ${location}`, country: countryCode(sc.ctx.country), language: 'es' }),
+      signal: AbortSignal.timeout(TREG_TIMEOUT_MS),
+    });
+  } catch (e) {
+    // Timeout/red: puede haber cobrado → la reserva queda con el estimado.
+    console.error('[monid] treg sin respuesta', String(e));
+    return null;
+  }
+  const costUsd = Number(resp.headers.get('X-Treg-Cost-Micro') ?? 0) / 1_000_000;
+  const body = await resp.json().catch(() => null) as { output?: { places?: unknown[] } } | null;
+  // Treg no cobra llamadas fallidas (4xx/5xx).
+  await settleMonidRun(sc.admin, reservation, resp.ok ? costUsd : 0, resp.headers.get('X-Treg-Call-Id'), resp.ok ? 'final' : 'void');
+  if (!resp.ok || !Array.isArray(body?.output?.places)) {
+    console.error('[monid] treg falló', resp.status, resp.headers.get('X-Treg-Error') ?? '');
+    return null;
+  }
+  const places = (body.output.places as Record<string, unknown>[])
+    .map(mapMapsRow)
+    .filter((p) => p.placeId && p.company)
+    .slice(0, Math.max(1, limit));
+  return { places, cost: { value: costUsd, currency: 'USD' } };
+}
+
+async function searchMaps(businessType: string, location: string, limit: number) {
+  const viaTreg = await searchMapsTreg(businessType, location, limit);
+  if (viaTreg) return { ...viaTreg, provider: 'treg' as const };
+  const viaMonid = await searchMapsMonid(businessType, location, limit);
+  return { ...viaMonid, provider: 'monid' as const };
 }
 
 // ---------------------------------------------------------------------------
@@ -959,7 +1021,7 @@ async function dispatch(action: string, body: any, ctx: Ctx, admin: ReturnType<t
       try {
         const result = await searchMaps(businessType, location, allow.granted);
         delivered = result.places.length;
-        return json({ places: result.places, cost: result.cost, provider: 'monid' });
+        return json({ places: result.places, cost: result.cost, provider: result.provider });
       } finally {
         await finishSearch(admin, allow.searchId, delivered);
       }
