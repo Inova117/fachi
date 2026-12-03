@@ -7,8 +7,9 @@ import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatDistanceToNow } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { ArrowRight, Eye, Hand, Loader2, MessageCircle, Phone, Search, Send } from 'lucide-react';
+import { ArrowRight, Eye, Hand, Loader2, MessageCircle, Phone, Send } from 'lucide-react';
 import { AppLayout } from '../components/layout/AppLayout';
+import { DailyList } from '../components/daily/DailyList';
 import { CycleFunnel } from '../components/sites/Cycle';
 import { cycleTotals } from '../lib/cycle';
 import { useAuth } from '../context/AuthContext';
@@ -104,14 +105,14 @@ export function InicioPage() {
                 />
               )}
               {newRequests.length === 0 && hotViews.length === 0 && unsent.length === 0 && (
-                <div className="rounded-2xl border border-dashed border-surface-300 bg-white px-6 py-8">
-                  <p className="font-semibold text-surface-900">Nada pendiente. Es buen momento para buscar negocios nuevos.</p>
-                  <p className="mt-1 text-sm text-surface-600">Elige un rubro y una ciudad; en segundos tienes sus webs listas para enviar.</p>
-                  <Link to="/monid" className="btn-primary mt-4"><Search className="h-4 w-4" /> Buscar negocios</Link>
-                </div>
+                <p className="rounded-2xl border border-dashed border-surface-300 bg-white px-5 py-4 text-sm text-surface-600">
+                  Nadie te está esperando ahora mismo. Empieza por tus negocios de hoy.
+                </p>
               )}
             </div>
           </section>
+
+          {user && <DailyList userId={user.id} userName={user.name} />}
 
           <section aria-labelledby="ciclo">
             <h2 id="ciclo" className="display text-xl">Cómo va tu ciclo</h2>

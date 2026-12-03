@@ -643,5 +643,37 @@ do $$ begin
 end $$;
 reset role;
 
+-- Palanca #2: preferencias y "tus 10 de hoy".
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"b0000000-0000-4000-8000-000000000001","role":"authenticated"}';
+do $$ begin
+  insert into public.seller_prefs (user_id, niches, cities) values ('b0000000-0000-4000-8000-000000000001', array['Dentistas','Talleres'], array['Quito']);
+  insert into public.daily_prospects (user_id, place_id, business_name, data, score)
+  values ('b0000000-0000-4000-8000-000000000001', 'ChIJ-uno', 'Taller Uno', '{"company":"Taller Uno"}', 88);
+  begin
+    insert into public.daily_prospects (user_id, place_id, business_name, data)
+    values ('b0000000-0000-4000-8000-000000000001', 'ChIJ-uno', 'Taller Uno', '{}');
+    raise exception 'FAIL: el mismo negocio se propuso dos veces';
+  exception when unique_violation then null; end;
+  begin
+    insert into public.daily_prospects (user_id, place_id, business_name, data)
+    values ('b0000000-0000-4000-8000-000000000002', 'ChIJ-dos', 'Ajeno', '{}');
+    raise exception 'FAIL: creó prospectos para otro usuario';
+  exception when insufficient_privilege then null; end;
+  update public.daily_prospects set status = 'no_answer', attempts = attempts + 1 where place_id = 'ChIJ-uno';
+  if (select workspace_id from public.daily_prospects where place_id = 'ChIJ-uno') <> 'b0000000-0000-4000-8000-00000000000b' then
+    raise exception 'FAIL: workspace del prospecto'; end if;
+  raise notice 'PASS seller_prefs y daily_prospects';
+end $$;
+-- Otro miembro (vendedor B, admin) no ve los de owner B salvo lectura de admin;
+-- el workspace A no ve nada.
+set local request.jwt.claims = '{"sub":"a0000000-0000-4000-8000-000000000001","role":"authenticated"}';
+do $$ begin
+  if (select count(*) from public.daily_prospects) <> 0 or (select count(*) from public.seller_prefs) <> 0 then
+    raise exception 'FAIL: A ve prospectos o preferencias de B'; end if;
+  raise notice 'PASS prospectos diarios aislados';
+end $$;
+reset role;
+
 rollback;
 \echo 'RLS: TODOS LOS TESTS PASARON'
