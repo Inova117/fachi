@@ -573,5 +573,75 @@ do $$ begin
 end $$;
 reset role;
 
+-- Palanca #1: oferta del vendedor + "Quiero esta web".
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"b0000000-0000-4000-8000-000000000001","role":"authenticated"}';
+do $$ begin
+  insert into public.seller_offers (user_id, price_once, hosting_yearly, currency, payment_url)
+  values ('b0000000-0000-4000-8000-000000000001', 250, 60, 'USD', 'https://mpago.la/abc123');
+  begin
+    update public.seller_offers set payment_url = 'javascript:alert(1)' where user_id = 'b0000000-0000-4000-8000-000000000001';
+    raise exception 'FAIL: link de pago no https aceptado';
+  exception when check_violation then null; end;
+  begin
+    insert into public.seller_offers (user_id, price_once) values ('b0000000-0000-4000-8000-000000000002', 1);
+    raise exception 'FAIL: creó la oferta de otro usuario';
+  exception when insufficient_privilege then null; end;
+  raise notice 'PASS seller_offers';
+end $$;
+
+set local role anon;
+set local request.jwt.claims = '{"role":"anon"}';
+do $$
+declare v_slug text := current_setting('test.slug'); r record;
+begin
+  select * into r from public.site_preview_open(v_slug, 'dddddddddddddddd4444', false);
+  if (r.offer->>'priceOnce')::numeric <> 250 or r.offer->>'paymentUrl' <> 'https://mpago.la/abc123' or r.offer->>'sellerName' <> 'Owner' then
+    raise exception 'FAIL: oferta en open = %', r.offer; end if;
+  if public.site_preview_request(v_slug, 'Don Carlos', '0991234567', 'Me interesa', 'eeeeeeeeeeeeeeee5555') <> 'ok' then
+    raise exception 'FAIL: solicitud válida rechazada'; end if;
+  if public.site_preview_request(v_slug, 'X', '0991234567', null, 'eeeeeeeeeeeeeeee5555') <> 'invalid' then
+    raise exception 'FAIL: nombre de 1 letra aceptado'; end if;
+  if public.site_preview_request(v_slug, 'Don Carlos', '<script>', null, 'eeeeeeeeeeeeeeee5555') <> 'invalid' then
+    raise exception 'FAIL: teléfono inválido aceptado'; end if;
+  if public.site_preview_request('no-existe-123', 'Don Carlos', '0991234567', null, 'eeeeeeeeeeeeeeee5555') <> 'not_found' then
+    raise exception 'FAIL: slug inexistente'; end if;
+  perform public.site_preview_request(v_slug, 'Don Carlos', '0991234567', null, 'eeeeeeeeeeeeeeee5555');
+  perform public.site_preview_request(v_slug, 'Don Carlos', '0991234567', null, 'eeeeeeeeeeeeeeee5555');
+  if public.site_preview_request(v_slug, 'Don Carlos', '0991234567', null, 'eeeeeeeeeeeeeeee5555') <> 'limited' then
+    raise exception 'FAIL: 4.ª solicitud del mismo visitante no limitada'; end if;
+  begin
+    perform 1 from public.site_preview_requests limit 1;
+    raise exception 'FAIL: anon lee solicitudes';
+  exception when insufficient_privilege then null; end;
+  raise notice 'PASS site_preview_request (anon, validación y topes)';
+end $$;
+
+reset role;
+set local role authenticated;
+set local request.jwt.claims = '{"sub":"b0000000-0000-4000-8000-000000000001","role":"authenticated"}';
+do $$
+declare v_slug text := current_setting('test.slug'); n int;
+begin
+  if (select count(*) from public.site_preview_requests) <> 3 then
+    raise exception 'FAIL: B debe ver 3 solicitudes, ve %', (select count(*) from public.site_preview_requests); end if;
+  if (select requests from public.site_previews where slug = v_slug) <> 3 then raise exception 'FAIL: contador requests'; end if;
+  update public.site_preview_requests set status = 'contacted';
+  get diagnostics n = row_count;
+  if n <> 3 then raise exception 'FAIL: el creador debe poder marcar contactado'; end if;
+  begin
+    update public.site_preview_requests set phone = '000';
+    raise exception 'FAIL: el cliente editó el teléfono';
+  exception when insufficient_privilege then null; end;
+  raise notice 'PASS solicitudes visibles y gestionables por su creador';
+end $$;
+set local request.jwt.claims = '{"sub":"a0000000-0000-4000-8000-000000000001","role":"authenticated"}';
+do $$ begin
+  if (select count(*) from public.site_preview_requests) <> 0 or (select count(*) from public.seller_offers) <> 0 then
+    raise exception 'FAIL: A ve solicitudes u ofertas de B'; end if;
+  raise notice 'PASS solicitudes y ofertas aisladas';
+end $$;
+reset role;
+
 rollback;
 \echo 'RLS: TODOS LOS TESTS PASARON'
