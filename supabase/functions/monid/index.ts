@@ -41,7 +41,7 @@ import {
   type CallerContext,
 } from '../_shared/workspace.ts';
 import { BUDGET_EXCEEDED_MESSAGE, estimateRunUsd, runCostUsd } from '../_shared/budget.ts';
-import { classifyWeb, countryCode, mapMapsRow, type Place } from '../_shared/places.ts';
+import { classifyWeb, countryCode, countryFromLocation, mapMapsRow, type Place } from '../_shared/places.ts';
 import { copyMessages, pickReviews, sanitizeCopy, type SiteCopy } from '../_shared/sitecopy.ts';
 
 const VERSION = '2026-12-03.2-site-content';
@@ -311,7 +311,8 @@ async function tregCall(tool: string, body: unknown, maxCostUsd: number): Promis
 
 async function searchMapsTreg(businessType: string, location: string, limit: number) {
   const r = await tregCall(TREG_MAPS_TOOL, {
-    q: `${businessType} en ${location}`, country: countryCode(currentScope().ctx.country), language: 'es',
+    // País de la ciudad buscada (Medellín → co); si no se reconoce, el del workspace.
+    q: `${businessType} en ${location}`, country: countryFromLocation(location) ?? countryCode(currentScope().ctx.country), language: 'es',
   }, TREG_MAX_COST_USD);
   if (!r || !Array.isArray(r.output.places)) return null;
   const places = (r.output.places as Record<string, unknown>[])

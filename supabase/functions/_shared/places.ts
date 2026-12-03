@@ -77,6 +77,40 @@ export function countryCode(country: string | null | undefined): string {
   return map[c] ?? (/^[a-z]{2}$/.test(c) ? c : 'ec');
 }
 
+// Ciudades grandes de LatAm → país (para buscar "talleres en Medellín" desde un
+// workspace de Ecuador sin que Google devuelva resultados de Ecuador).
+const CITY_COUNTRY: Record<string, string> = {
+  quito: 'ec', guayaquil: 'ec', cuenca: 'ec', ambato: 'ec', manta: 'ec', loja: 'ec', machala: 'ec', portoviejo: 'ec', 'santo domingo de los tsachilas': 'ec', riobamba: 'ec', ibarra: 'ec', esmeraldas: 'ec',
+  bogota: 'co', medellin: 'co', cali: 'co', barranquilla: 'co', cartagena: 'co', bucaramanga: 'co', pereira: 'co', manizales: 'co', 'santa marta': 'co', cucuta: 'co', ibague: 'co', villavicencio: 'co', pasto: 'co', armenia: 'co', monteria: 'co', envigado: 'co', bello: 'co', itagui: 'co',
+  lima: 'pe', arequipa: 'pe', trujillo: 'pe', chiclayo: 'pe', piura: 'pe', cusco: 'pe', iquitos: 'pe', huancayo: 'pe', tacna: 'pe', chimbote: 'pe', ica: 'pe', puno: 'pe', cajamarca: 'pe',
+  'ciudad de mexico': 'mx', cdmx: 'mx', guadalajara: 'mx', monterrey: 'mx', puebla: 'mx', tijuana: 'mx', leon: 'mx', queretaro: 'mx', merida: 'mx', cancun: 'mx', toluca: 'mx', 'san luis potosi': 'mx', aguascalientes: 'mx', hermosillo: 'mx', chihuahua: 'mx', morelia: 'mx', zapopan: 'mx', veracruz: 'mx', oaxaca: 'mx', saltillo: 'mx', culiacan: 'mx', acapulco: 'mx',
+  santiago: 'cl', valparaiso: 'cl', concepcion: 'cl', 'buenos aires': 'ar', cordoba: 'ar', rosario: 'ar', mendoza: 'ar', 'la paz': 'bo', 'santa cruz de la sierra': 'bo', cochabamba: 'bo',
+  asuncion: 'py', montevideo: 'uy', caracas: 've', maracaibo: 've', 'ciudad de guatemala': 'gt', 'san jose': 'cr', 'ciudad de panama': 'pa', 'santo domingo': 'do', 'san salvador': 'sv', tegucigalpa: 'hn', managua: 'ni', madrid: 'es', barcelona: 'es',
+};
+
+/**
+ * País de una ubicación escrita por el usuario ("Medellín", "Lima, Perú",
+ * "Guadalajara, México"). null si no se reconoce: se usa el del workspace.
+ * Un país escrito explícitamente gana sobre la ciudad.
+ */
+const COUNTRY_NAMES = /^(ecuador|mexico|colombia|peru|chile|argentina|bolivia|paraguay|uruguay|venezuela|guatemala|costa rica|panama|republica dominicana|el salvador|honduras|nicaragua|espana|estados unidos)$/;
+
+export function countryFromLocation(location: string | null | undefined): string | null {
+  const norm = String(location ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const parts = norm.split(',').map((x) => x.trim()).filter(Boolean);
+  if (!parts.length) return null;
+  // 1) País escrito explícitamente ("Lima, Perú"): gana siempre.
+  for (const part of [...parts].reverse()) {
+    if (COUNTRY_NAMES.test(part)) return countryCode(part);
+  }
+  // 2) Ciudad conocida ("Medellín").
+  for (const part of parts) {
+    const city = part.replace(/\s+/g, ' ');
+    if (CITY_COUNTRY[city]) return CITY_COUNTRY[city];
+  }
+  return null;
+}
+
 const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 const hhmm = (t: { hour?: number; minute?: number } | undefined) =>
   t && typeof t.hour === 'number' ? `${String(t.hour).padStart(2, '0')}:${String(t.minute ?? 0).padStart(2, '0')}` : null;

@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { classifyWeb, cleanCity, countryCode, mapMapsRow } from './places';
+import { classifyWeb, cleanCity, countryCode, countryFromLocation, mapMapsRow } from './places';
 
 describe('classifyWeb', () => {
   it('web propia', () => {
@@ -22,6 +22,20 @@ describe('cleanCity', () => {
     expect(cleanCity('Medellín, Laureles, Medellín')).toBe('Medellín');
     expect(cleanCity('Cercado De Arequipa')).toBe('Arequipa');
     expect(cleanCity(null)).toBeNull();
+  });
+});
+
+describe('countryFromLocation', () => {
+  it('ciudad conocida o país escrito; si no, null (usa el del workspace)', () => {
+    expect(countryFromLocation('Medellín')).toBe('co');
+    expect(countryFromLocation('Lima, Perú')).toBe('pe');
+    expect(countryFromLocation('Guadalajara, México')).toBe('mx');
+    expect(countryFromLocation('Quito')).toBe('ec');
+    expect(countryFromLocation('Santiago, Chile')).toBe('cl');
+    expect(countryFromLocation('Cali, Colombia')).toBe('co');
+    expect(countryFromLocation('Barrio Laureles, Medellín')).toBe('co');
+    expect(countryFromLocation('Pueblito Inventado')).toBeNull();
+    expect(countryFromLocation('')).toBeNull();
   });
 });
 
