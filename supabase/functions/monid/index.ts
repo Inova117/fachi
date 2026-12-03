@@ -41,7 +41,7 @@ import {
   type CallerContext,
 } from '../_shared/workspace.ts';
 import { BUDGET_EXCEEDED_MESSAGE, estimateRunUsd, runCostUsd } from '../_shared/budget.ts';
-import { classifyWeb, countryCode, countryFromLocation, mapMapsRow, type Place } from '../_shared/places.ts';
+import { classifyWeb, cleanCity, countryCode, countryFromLocation, mapMapsRow, toE164, type Place } from '../_shared/places.ts';
 import { copyMessages, pickReviews, sanitizeCopy, type SiteCopy } from '../_shared/sitecopy.ts';
 
 const VERSION = '2026-12-03.2-site-content';
@@ -310,13 +310,16 @@ async function tregCall(tool: string, body: unknown, maxCostUsd: number): Promis
 }
 
 async function searchMapsTreg(businessType: string, location: string, limit: number) {
+  // País de la ciudad buscada (Medellín → co); si no se reconoce, el del workspace.
+  const country = countryFromLocation(location) ?? countryCode(currentScope().ctx.country);
   const r = await tregCall(TREG_MAPS_TOOL, {
-    // País de la ciudad buscada (Medellín → co); si no se reconoce, el del workspace.
-    q: `${businessType} en ${location}`, country: countryFromLocation(location) ?? countryCode(currentScope().ctx.country), language: 'es',
+    q: `${businessType} en ${location}`, country, language: 'es',
   }, TREG_MAX_COST_USD);
   if (!r || !Array.isArray(r.output.places)) return null;
+  const fallbackCity = cleanCity(location.split(',')[0]?.trim() || null);
   const places = (r.output.places as Record<string, unknown>[])
     .map(mapMapsRow)
+    .map((p) => ({ ...p, phone: toE164(p.phone, country), city: p.city ?? fallbackCity }))
     .filter((p) => p.placeId && p.company)
     .slice(0, Math.max(1, limit));
   return { places, cost: { value: r.costUsd, currency: 'USD' } };
@@ -387,7 +390,9 @@ async function searchMaps(businessType: string, location: string, limit: number)
   const viaTreg = await searchMapsTreg(businessType, location, limit);
   if (viaTreg) return { ...viaTreg, provider: 'treg' as const };
   const viaMonid = await searchMapsMonid(businessType, location, limit);
-  return { ...viaMonid, provider: 'monid' as const };
+  const country = countryFromLocation(location) ?? countryCode(currentScope().ctx.country);
+  const places = viaMonid.places.map((p) => ({ ...p, phone: toE164(p.phone, country) }));
+  return { ...viaMonid, places, provider: 'monid' as const };
 }
 
 // ---------------------------------------------------------------------------

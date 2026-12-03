@@ -111,6 +111,30 @@ export function countryFromLocation(location: string | null | undefined): string
   return null;
 }
 
+const DIAL: Record<string, string> = {
+  ec: '593', co: '57', pe: '51', mx: '52', cl: '56', ar: '54', bo: '591', py: '595', uy: '598', ve: '58',
+  gt: '502', cr: '506', pa: '507', do: '1', sv: '503', hn: '504', ni: '505', es: '34', us: '1',
+};
+
+/**
+ * Teléfono a formato internacional (+57 604 3611815 → "+576043611815").
+ * Google lo devuelve en formato NACIONAL cuando se busca en ese país
+ * ("(604) 3611815"), y sin el código, WhatsApp y "llamar" marcarían mal.
+ * Si ya trae "+", se respeta. Se quita el 0 troncal (Ecuador: 099… → +59399…).
+ */
+export function toE164(phone: string | null | undefined, country: string | null | undefined): string | null {
+  const raw = String(phone ?? '').trim();
+  if (!raw) return null;
+  const digits = raw.replace(/\D/g, '');
+  if (digits.length < 7) return null;
+  if (raw.startsWith('+')) return `+${digits}`;
+  if (raw.startsWith('00')) return `+${digits.slice(2)}`;
+  const dial = DIAL[String(country ?? '').toLowerCase()];
+  if (!dial) return raw;
+  if (digits.startsWith(dial) && digits.length > 10) return `+${digits}`; // ya traía el código sin "+"
+  return `+${dial}${digits.replace(/^0+/, '')}`;
+}
+
 const DAYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'];
 const hhmm = (t: { hour?: number; minute?: number } | undefined) =>
   t && typeof t.hour === 'number' ? `${String(t.hour).padStart(2, '0')}:${String(t.minute ?? 0).padStart(2, '0')}` : null;

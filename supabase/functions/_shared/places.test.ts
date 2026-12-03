@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { classifyWeb, cleanCity, countryCode, countryFromLocation, mapMapsRow } from './places';
+import { classifyWeb, cleanCity, countryCode, countryFromLocation, mapMapsRow, toE164 } from './places';
 
 describe('classifyWeb', () => {
   it('web propia', () => {
@@ -36,6 +36,24 @@ describe('countryFromLocation', () => {
     expect(countryFromLocation('Barrio Laureles, Medellín')).toBe('co');
     expect(countryFromLocation('Pueblito Inventado')).toBeNull();
     expect(countryFromLocation('')).toBeNull();
+  });
+});
+
+describe('toE164', () => {
+  it('formato nacional → internacional según el país de la búsqueda', () => {
+    expect(toE164('(604) 3611815', 'co')).toBe('+576043611815');
+    expect(toE164('322 6979886', 'co')).toBe('+573226979886');
+    expect(toE164('099 123 4567', 'ec')).toBe('+593991234567');
+    expect(toE164('959 599 989', 'pe')).toBe('+51959599989');
+    expect(toE164('33 4511 1233', 'mx')).toBe('+523345111233');
+  });
+  it('respeta los que ya traen código', () => {
+    expect(toE164('+57 604 3611815', 'ec')).toBe('+576043611815');
+    expect(toE164('593991234567', 'ec')).toBe('+593991234567');
+  });
+  it('vacío o corto → null', () => {
+    expect(toE164('', 'co')).toBeNull();
+    expect(toE164('123', 'co')).toBeNull();
   });
 });
 
