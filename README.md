@@ -1,15 +1,14 @@
-# Zerion CRM · Outreach
+# Fachi · Hazle la web antes de hablarle
 
-CRM minimalista para **ZerionStudio**: el fundador supervisa el outreach del equipo,
-clasifica prospectos de **frío → tibio → caliente → reunión → cliente** en un tablero
-arrastrable, registra por qué cada empresa es un cliente potencial, deja comentarios,
-gestiona tareas diarias / semanales / mensuales y mide la conversión de todo el equipo.
+CRM de prospección para agencias web. Fachi encuentra negocios locales **sin página web**,
+les prepara la web **antes de la primera llamada** y le da a cada vendedor su lista diaria
+("Tus negocios de hoy") con guion, objeciones y seguimiento por WhatsApp o llamada.
+El pipeline va de **frío → tibio → caliente → reunión → cliente**, y el equipo mide su conversión.
 
 > **Regla clave:** nadie se registra solo. **Solo el administrador crea las cuentas**
-> (usuario + contraseña) de cada empleado.
+> (usuario + contraseña) de cada vendedor.
 
-El frontend está **completo y funcionando hoy** sobre una capa de datos local
-(`localStorage`), diseñada para cambiarse a **Supabase** sin tocar los componentes.
+**Stack:** React + TypeScript + Vite · Supabase (Postgres con RLS + Edge Functions) · Netlify.
 
 ---
 
