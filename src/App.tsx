@@ -21,6 +21,9 @@ import { MonidPage } from './pages/MonidPage';
 import { WebsPage } from './pages/WebsPage';
 import { BuscarPage } from './pages/BuscarPage';
 import { InicioPage } from './pages/InicioPage';
+import { LandingPage } from './pages/LandingPage';
+import { useAuth } from './context/AuthContext';
+import { PageLoader } from './components/ui/misc';
 import { NotFoundPage } from './pages/NotFoundPage';
 
 /** Wraps the authenticated pages with the data provider (needs a logged-in user). */
@@ -40,13 +43,21 @@ function Private({
   );
 }
 
+/** fachi.app: quien no tiene sesión ve la página de venta; quien sí, su Inicio. */
+function Home() {
+  const { user, loading } = useAuth();
+  if (loading) return <div className="grid h-full place-items-center"><PageLoader /></div>;
+  if (!user) return <LandingPage />;
+  return <Private><InicioPage /></Private>;
+}
+
 export default function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
         <Routes>
           <Route path="/login" element={<LoginPage />} />
-          <Route path="/" element={<Private><InicioPage /></Private>} />
+          <Route path="/" element={<Home />} />
           <Route path="/crm" element={<Private><DashboardPage /></Private>} />
           <Route path="/hoy" element={<Private><HoyPage /></Private>} />
           {/* Lead Finder V1 (Apify): plan B interno, fuera del producto (usa Monid) */}
