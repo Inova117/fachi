@@ -1,0 +1,81 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-ink: #07070a;
+  --color-panel: #0e0e13;
+  --color-panel-2: #15151c;
+  --color-line: #24242e;
+  --color-bone: #ecebe4;
+  --color-ash: #8b8b97;
+  --color-neon: #1df5a4;
+  --color-amber: #ffb224;
+  --color-blood: #ff2e4d;
+  --font-sans: var(--font-geist-sans), system-ui, sans-serif;
+  --font-display: var(--font-display), var(--font-geist-sans), system-ui, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, monospace;
+}
+
+html {
+  background: #07070a;
+  color-scheme: dark;
+}
+
+body {
+  background: #07070a;
+  color: #ecebe4;
+  font-family: var(--font-geist-sans), system-ui, sans-serif;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Retícula de mesa forense: apenas visible, da textura sin ensuciar. */
+.forensic-grid {
+  background-image:
+    linear-gradient(to right, rgb(255 255 255 / 0.028) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(255 255 255 / 0.028) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+.label {
+  font-family: var(--font-mono), ui-monospace, monospace;
+  font-size: 0.68rem;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+}
+
+.no-scrollbar {
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+.glow-neon {
+  box-shadow:
+    0 0 0 1px rgb(29 245 164 / 0.5),
+    0 0 28px -6px rgb(29 245 164 / 0.55);
+}
+
+/* Texto retenido tras el muro de pago: es relleno, no el contenido real. */
+.redacted {
+  filter: blur(6px);
+  user-select: none;
+  pointer-events: none;
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+.caret {
+  animation: blink 1s steps(1) infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .caret {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}
